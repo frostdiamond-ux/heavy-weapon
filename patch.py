@@ -385,12 +385,12 @@ sub("src/core/GameEngine.cpp", "    board.SetFiring(input.fireCannon || input.to
         Craft* best = nullptr; double bd = 1e18;
         for (auto& c : board.Crafts()) {
             if (!c || c->dead || c->friendly || !c->hittable) continue;
-            if (c->x < -320.0 || c->x > 320.0 || c->y < 40.0 || c->y > ty0 - 10.0) continue;
+            if (c->x < -320.0 || c->x > 320.0 || c->y < 40.0 || c->y > 480.0) continue;   // termasuk musuh darat
             double d = std::hypot(c->x - tx0, c->y - ty0);
             if (d < bd) { bd = d; best = c.get(); }
         }
         int tx = best ? (int)best->x + 320 : (int)tx0 + 320;
-        int ty = best ? (int)best->y : (int)ty0 - 200;
+        int ty = best ? (int)std::min(best->y, ty0 - 4.0) : (int)ty0 - 200;   // musuh darat: bidik mendatar
         float axis = 0.0f;
         if (tx0 < -285.0) {
             axis = 1.0f;   // tank masih di luar layar: biarkan masuk dulu
@@ -754,7 +754,7 @@ sub(G, "        board.SetTarget(tx, ty);\n        board.SetDriveOverride(true, a
             const bool held = input.fingerDown;
             if (held) {
                 tx = (int)std::max(0.0f, std::min(639.0f, input.touchX));
-                ty = (int)std::min(input.touchY, (float)(ty0 - 10.0));
+                ty = (int)std::min(input.touchY, (float)(ty0 - 4.0));
             } else {
                 tx = (int)tx0 + 320;
                 ty = (int)ty0 - 200;
