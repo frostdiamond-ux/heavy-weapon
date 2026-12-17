@@ -52,6 +52,7 @@ static bool HWSetupStorage() {
     for (;;) {
         for (const char* d : dirs) {
             if (HWHasData(d) && chdir(d) == 0) {
+                setenv("HW_DIR", d, 1);
                 if (!freopen("log.txt", "w", stderr)) return true;
                 fprintf(stderr, "Folder data: %s\n", d);
                 return true;
@@ -84,6 +85,14 @@ sub("src/main.cpp", "SDL_WINDOW_ALLOW_HIGHDPI;", """SDL_WINDOW_ALLOW_HIGHDPI;
 #ifdef __ANDROID__
     winFlags |= SDL_WINDOW_FULLSCREEN;
 #endif""")
+# SDL di Android hanya membuka jalur RELATIF dari aset APK, bukan dari penyimpanan.
+# Jadi semua aset harus dicari lewat jalur ABSOLUT (/sdcard/HeavyWeapon/...).
+sub("src/platform/Vfs.cpp", '#include "Vfs.h"', '#include "Vfs.h"\n#include <stdlib.h>')
+sub("src/platform/Vfs.cpp", '#ifdef __vita__\n    sSearchPaths.push_back("ux0:data/heavyweapon/");', """#ifdef __ANDROID__
+    if (const char* hw = getenv("HW_DIR")) sSearchPaths.push_back(std::string(hw) + "/");
+#endif
+#ifdef __vita__
+    sSearchPaths.push_back("ux0:data/heavyweapon/");""")
 # Catat versi GL dan ukuran layar ke log.txt
 sub("src/main.cpp", "    SDL_GL_SetSwapInterval(1); // VSync enabled", """    SDL_GL_SetSwapInterval(1); // VSync enabled
 #ifdef __ANDROID__
