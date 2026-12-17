@@ -128,12 +128,6 @@ sub(f, "            Renderer::DisplayToLogical(event.tfinger.x * DISPLAY_WIDTH, 
             }
 #endif
             Renderer::DisplayToLogical(event.tfinger.x * tw, event.tfinger.y * th,""")
-# Ketuk jari kedua = nuke
-sub(f, "                sState.touchPressed = true;\n            }", """                sState.touchPressed = true;
-#ifdef __ANDROID__
-                if (!known && sNumFingers == 2) sMouseRightPulse = true;
-#endif
-            }""")
 sub(f, "keys[SDL_SCANCODE_BACKSPACE];", "keys[SDL_SCANCODE_BACKSPACE] || keys[SDL_SCANCODE_AC_BACK];")
 sub(f, "keys[SDL_SCANCODE_P];", "keys[SDL_SCANCODE_P] || keys[SDL_SCANCODE_AC_BACK];")
 
@@ -388,14 +382,21 @@ sub("src/core/GameEngine.cpp", "    board.SetFiring(input.fireCannon || input.to
     board.SetFiring(input.fireCannon || input.touchDown || mOpts.autoFire);
 #endif""")
 
-sub("src/core/GameEngine.cpp", "    (void)dt;\n    const InputState& input = InputManager::GetState();\n    if (input.musicTogglePressed ||", """    (void)dt;
+sub("src/core/GameEngine.cpp", "    (void)dt;\n    const InputState& input = InputManager::GetState();\n    if (input.musicTogglePressed ||", r"""    (void)dt;
     const InputState& input = InputManager::GetState();
 #ifdef __ANDROID__
-    if (input.pausePressed) { mState = STATE_PLAYING; return; }
+    // Menu jeda: LANJUT / MUSIK / KONTROL (otomatis <-> manual) / KE MENU UTAMA.
+    if (input.pausePressed || input.confirmPressed) { mState = STATE_PLAYING; return; }
     if (input.touchPressed) {
-        if (InRect(input.touchX, input.touchY, 140.0f, 170.0f, 360.0f, 52.0f)) { mState = STATE_PLAYING; return; }
-        if (InRect(input.touchX, input.touchY, 140.0f, 236.0f, 360.0f, 52.0f)) { ToggleMusic(); return; }
-        if (InRect(input.touchX, input.touchY, 140.0f, 302.0f, 360.0f, 52.0f)) {
+        if (InRect(input.touchX, input.touchY, 140.0f, 110.0f, 360.0f, 52.0f)) { mState = STATE_PLAYING; return; }
+        if (InRect(input.touchX, input.touchY, 140.0f, 176.0f, 360.0f, 52.0f)) { ToggleMusic(); return; }
+        if (InRect(input.touchX, input.touchY, 140.0f, 242.0f, 360.0f, 52.0f)) {
+            gManualAim = !gManualAim;
+            SaveSettings(AudioSystem::IsMusicEnabled(), mBestSurvival);
+            AudioSystem::PlaySound("buttondown", 0.5f);
+            return;
+        }
+        if (InRect(input.touchX, input.touchY, 140.0f, 308.0f, 360.0f, 52.0f)) {
             mState = STATE_TITLE;
             AudioSystem::PlayMusic("Music/LoveTheme.ogg");
             return;
@@ -405,17 +406,19 @@ sub("src/core/GameEngine.cpp", "    (void)dt;\n    const InputState& input = Inp
 #endif
     if (input.musicTogglePressed ||""")
 
-sub("src/core/GameEngine.cpp", "void GameEngine::RenderPaused() {\n", """void GameEngine::RenderPaused() {
+sub("src/core/GameEngine.cpp", "void GameEngine::RenderPaused() {\n", r"""void GameEngine::RenderPaused() {
 #ifdef __ANDROID__
     Renderer::DrawFillRect(0.0f, 0.0f, (float)SCREEN_WIDTH, (float)SCREEN_HEIGHT, { 0.0f, 0.0f, 0.0f, 1.0f });
-    FontRenderer::DrawString("RubberStampLET42", "JEDA", SCREEN_WIDTH * 0.5f, 100.0f, { 1.0f, 1.0f, 1.0f, 1.0f }, 1.0f, ALIGN_CENTER);
-    const std::string labels[3] = { "LANJUT", MusicLabel(), "KE MENU UTAMA" };
-    const float ys[3] = { 170.0f, 236.0f, 302.0f };
-    for (int i = 0; i < 3; ++i) {
+    FontRenderer::DrawString("RubberStampLET42", "JEDA", SCREEN_WIDTH * 0.5f, 36.0f, { 1.0f, 1.0f, 1.0f, 1.0f }, 1.0f, ALIGN_CENTER);
+    const std::string labels[4] = { "LANJUT", MusicLabel(), gManualAim ? "KONTROL: MANUAL" : "KONTROL: OTOMATIS", "KE MENU UTAMA" };
+    const float ys[4] = { 110.0f, 176.0f, 242.0f, 308.0f };
+    for (int i = 0; i < 4; ++i) {
         Renderer::DrawFillRect(140.0f, ys[i], 360.0f, 52.0f, { 0.15f, 0.12f, 0.02f, 0.85f });
         Renderer::DrawRect(140.0f, ys[i], 360.0f, 52.0f, { 1.0f, 0.8f, 0.2f, 0.95f });
         FontRenderer::DrawString("RubberStampLET20", labels[i], SCREEN_WIDTH * 0.5f, ys[i] + 9.0f, { 1.0f, 1.0f, 1.0f, 1.0f }, 1.0f, ALIGN_CENTER);
     }
+    FontRenderer::DrawString("Normal", gManualAim ? "MANUAL: TAHAN LAYAR UNTUK GERAK DAN TEMBAK" : "OTOMATIS: GESER JARI, TANK MENEMBAK SENDIRI",
+                             SCREEN_WIDTH * 0.5f, 376.0f, { 0.7f, 0.7f, 0.7f, 1.0f }, 0.8f, ALIGN_CENTER);
     return;
 #endif
 """)
@@ -490,7 +493,6 @@ sub(G, "void GameEngine::RenderHelp() {\n", r"""void GameEngine::RenderHelp() {
         { "MODE OTOMATIS",  "GESER: GERAK, AUTO TEMBAK" },
         { "MODE MANUAL",    "TAHAN: GERAK + TEMBAK" },
         { "TOMBOL NUKE",    "LEDAKKAN NUKE" },
-        { "KETUK 2 JARI",   "NUKE CEPAT" },
         { "TOMBOL II/BACK", "JEDA PERMAINAN" },
     };
     static const HRow kPadId[] = {
@@ -512,7 +514,7 @@ sub(G, "void GameEngine::RenderHelp() {\n", r"""void GameEngine::RenderHelp() {
         FontRenderer::DrawString("Normal", r.what, colWhat, y, Color4f::White());
         y += lineH;
     };
-    section("LAYAR SENTUH (MODE: MENU OPSI)");
+    section("LAYAR SENTUH (MODE: MENU JEDA/OPSI)");
     for (const HRow& r : kTouch) row(r);
     y += 6.0f;
     section("GAMEPAD (OPSIONAL)");
@@ -526,8 +528,57 @@ sub(G, "void GameEngine::RenderHelp() {\n", r"""void GameEngine::RenderHelp() {
 #endif
 """)
 
-# Layar peta misi: wilayah berdenyut, bingkai maprect dan titik mappointer beranimasi,
-# misi yang sudah selesai berwarna hijau, teks briefing rapi (baris baru dihormati).
+# ===== v15: layar peta misi: peta di-zoom ke wilayah, lalu muncul briefing + daftar musuh =====
+sub(G, "void GameEngine::UpdateMissionSelect(float dt) {\n    (void)dt;\n    const InputState& input = InputManager::GetState();\n", r"""#ifdef __ANDROID__
+static uint32_t gMsT0 = 0, gMsLast = 0;
+static int gMsIdx = -1;
+static float HWSmooth(float x) { x = x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); return x * x * (3.0f - 2.0f * x); }
+// Teks dengan pemotongan baris otomatis (baris baru dihormati). Mengembalikan y setelah baris terakhir.
+static float HWWrap(const char* font, const std::string& text, float x, float y, float maxW, float sc, const Color4f& col, float maxY) {
+    const float lineH = FontRenderer::GetStringHeight(font, sc) + 1.0f;
+    std::istringstream paras(text);
+    std::string para;
+    while (std::getline(paras, para)) {
+        if (!para.empty() && para.back() == '\r') para.pop_back();
+        if (para.empty()) { y += 6.0f; continue; }
+        std::istringstream words(para);
+        std::string word, line;
+        while (words >> word) {
+            std::string cand = line.empty() ? word : line + " " + word;
+            if (!line.empty() && FontRenderer::GetStringWidth(font, cand, sc) > maxW) {
+                if (y < maxY) FontRenderer::DrawString(font, line, x, y, col, sc);
+                y += lineH;
+                line = word;
+            } else {
+                line = cand;
+            }
+        }
+        if (!line.empty()) {
+            if (y < maxY) FontRenderer::DrawString(font, line, x, y, col, sc);
+            y += lineH;
+        }
+    }
+    return y;
+}
+#endif
+void GameEngine::UpdateMissionSelect(float dt) {
+    (void)dt;
+    const InputState& input = InputManager::GetState();
+#ifdef __ANDROID__
+    {
+        const uint32_t now = SDL_GetTicks();
+        if (gMsIdx != mCurrentLevelIndex || now - gMsLast > 250) {
+            gMsIdx = mCurrentLevelIndex;
+            gMsT0 = now;
+            AudioSystem::PlaySound("mapover", 0.6f);
+        }
+        gMsLast = now;
+        // Ketukan pertama saat animasi berjalan = lewati animasi, bukan mulai misi.
+        if (input.touchPressed && now - gMsT0 < 2200) { gMsT0 = now - 2200; return; }
+    }
+#endif
+""")
+
 sub(G, "void GameEngine::RenderMissionSelect() {\n", r"""void GameEngine::RenderMissionSelect() {
 #ifdef __ANDROID__
     {
@@ -537,80 +588,101 @@ sub(G, "void GameEngine::RenderMissionSelect() {\n", r"""void GameEngine::Render
         { 254, 113, 329, 164 }, { 246,  34, 390,  87 }, { 439,  75, 516, 154 }, { 306, 192, 403, 280 },
         { 396, 248, 532, 328 }, { 251, 349, 301, 418 },
     };
-    const float tSec = (float)SDL_GetTicks() * 0.001f;
-    const float pulse = 0.5f + 0.5f * std::sin(tSec * 4.0f);
-    Renderer::DrawTexture(TextureManager::Get("map"), 0.0f, 0.0f);
+    const int idx = std::max(mCurrentLevelIndex, 0);
+    const int terr = idx < 9 ? idx : (idx < 18 ? idx - 9 : 9);      // misi 10-18 mengulang wilayah 1-9
+    const float t = (float)(SDL_GetTicks() - gMsT0) * 0.001f;
+    const float pulse = 0.5f + 0.5f * std::sin(t * 4.0f);
 
-    const int cur = std::min(std::max(mCurrentLevelIndex, 0), 9);
-    for (int i = 0; i < 10; ++i) {
-        Texture* t = TextureManager::Get("mission" + std::to_string(i + 1));
-        if (!t) continue;
-        if (i < cur) {
-            Renderer::SetColor({ 0.1f, 0.9f, 0.2f, 0.22f });          // sudah selesai
-            Renderer::DrawTexture(t, (float)kTerr[i][0], (float)kTerr[i][1]);
-        } else if (i == cur) {
-            Renderer::SetColor({ 1.0f, 0.15f, 0.1f, 0.25f + 0.40f * pulse });   // misi sekarang berdenyut
-            Renderer::DrawTexture(t, (float)kTerr[i][0], (float)kTerr[i][1]);
-        }
+    // Zoom: 0.5 s diam, lalu 1.5 s mendekat ke wilayah misi.
+    const float k = HWSmooth((t - 0.5f) / 1.5f);
+    const float z = 1.0f + 1.5f * k;
+    const bool panelTop = kTerr[terr][3] > 250;
+    const float panelX = 20.0f, panelW = 600.0f, panelH = 172.0f;
+    const float panelY = panelTop ? 10.0f : 298.0f;
+    const float focusY = panelTop ? 345.0f : 150.0f;                // posisi wilayah di layar setelah zoom
+    const float cx = (float)kTerr[terr][2], cy = (float)kTerr[terr][3];
+    const float ox = std::max(0.0f, std::min(cx - 320.0f / z, 640.0f - 640.0f / z));
+    const float oy = std::max(0.0f, std::min(cy - focusY / z, 480.0f - 480.0f / z));
+
+    if (Texture* mapTex = TextureManager::Get("map")) {
+        const float kx = (float)mapTex->width / 640.0f, ky = (float)mapTex->height / 480.0f;
+        Renderer::DrawTexture(mapTex, Rect{ 0.0f, 0.0f, 640.0f, 480.0f },
+                              Rect{ ox * kx, oy * ky, 640.0f / z * kx, 480.0f / z * ky });
+    }
+    for (int j = 0; j < 10; ++j) {
+        const bool isCur = (j == terr);
+        const bool done = (idx >= 9) ? !isCur : (j < terr);
+        if (!isCur && !done) continue;
+        Texture* tt = TextureManager::Get("mission" + std::to_string(j + 1));
+        if (!tt) continue;
+        Renderer::SetColor(isCur ? Color4f{ 1.0f, 0.15f, 0.1f, 0.25f + 0.40f * pulse } : Color4f{ 0.1f, 0.9f, 0.2f, 0.22f });
+        Renderer::DrawTexture(tt, Rect{ ((float)kTerr[j][0] - ox) * z, ((float)kTerr[j][1] - oy) * z, (float)tt->width * z, (float)tt->height * z },
+                              Rect{ 0.0f, 0.0f, (float)tt->width, (float)tt->height });
     }
     Renderer::SetColor(Color4f::White());
     {
-        const float cx = (float)kTerr[cur][2], cy = (float)kTerr[cur][3];
+        const float sx = (cx - ox) * z, sy = (cy - oy) * z;
         if (Texture* rect = TextureManager::Get("maprect")) {
-            int frame = (int)(tSec * 8.0f) % 4;                        // 4 frame, 8 fps
-            Renderer::DrawCel(rect, frame, 0, cx, cy, true);
+            int frame = (int)(t * 8.0f) % 4;                            // 4 frame, 8 fps
+            Renderer::DrawCel(rect, frame, 0, sx, sy, true, z, z);
         }
         if (Texture* dot = TextureManager::Get("mappointer")) {
             Renderer::SetColor({ 1.0f, 1.0f, 1.0f, 0.4f + 0.6f * pulse });
-            Renderer::DrawCel(dot, 0, 0, cx, cy, true);
+            Renderer::DrawCel(dot, 0, 0, sx, sy, true, z, z);
             Renderer::SetColor(Color4f::White());
         }
     }
 
-    const float panelX = 40.0f, panelW = 560.0f, panelH = 156.0f;
-    const float panelY = (kTerr[cur][3] > 250) ? 12.0f : 312.0f;     // panel pindah ke atas kalau wilayah ada di bawah
-    Renderer::DrawFillRect(panelX, panelY, panelW, panelH, { 0.0f, 0.0f, 0.0f, 0.78f });
-    Renderer::DrawRect(panelX, panelY, panelW, panelH, { 0.85f, 0.85f, 0.85f, 0.9f });
-    if (mCurrentLevelIndex < (int)mLevels.size()) {
-        const LevelDef& level = mLevels[mCurrentLevelIndex];
-        std::string title = "MISI " + std::to_string(mCurrentLevelIndex + 1) + ": " + level.name;
-        FontRenderer::DrawString("RubberStampLET20", title, panelX + 14.0f, panelY + 8.0f, { 1.0f, 0.85f, 0.2f, 1.0f });
-        if (!level.intelList.empty()) {
-            const float sc = 0.8f;
-            const float maxW = panelW - 28.0f;
-            const float lineH = FontRenderer::GetStringHeight("Normal", sc) + 1.0f;
-            float lineY = panelY + 40.0f;
-            std::istringstream paras(level.intelList[0].text);
-            std::string para;
-            while (std::getline(paras, para)) {
-                if (!para.empty() && para.back() == '\r') para.pop_back();
-                if (para.empty()) { lineY += 6.0f; continue; }
-                std::istringstream words(para);
-                std::string word, line;
-                while (words >> word) {
-                    std::string cand = line.empty() ? word : line + " " + word;
-                    if (!line.empty() && FontRenderer::GetStringWidth("Normal", cand, sc) > maxW) {
-                        if (lineY < panelY + panelH - 26.0f)
-                            FontRenderer::DrawString("Normal", line, panelX + 14.0f, lineY, Color4f::White(), sc);
-                        lineY += lineH;
-                        line = word;
-                    } else {
-                        line = cand;
-                    }
-                }
-                if (!line.empty() && lineY < panelY + panelH - 26.0f)
-                    FontRenderer::DrawString("Normal", line, panelX + 14.0f, lineY, Color4f::White(), sc);
-                lineY += lineH;
+    // Panel briefing + daftar musuh muncul setelah zoom selesai.
+    const float a = HWSmooth((t - 1.9f) / 0.5f);
+    if (a > 0.01f && idx < (int)mLevels.size()) {
+        const LevelDef& level = mLevels[idx];
+        Renderer::DrawFillRect(panelX, panelY, panelW, panelH, { 0.0f, 0.0f, 0.0f, 0.80f * a });
+        Renderer::DrawRect(panelX, panelY, panelW, panelH, { 0.85f, 0.85f, 0.85f, 0.9f * a });
+        FontRenderer::DrawString("RubberStampLET20", "MISI " + std::to_string(idx + 1) + ": " + level.name,
+                                 panelX + 14.0f, panelY + 8.0f, { 1.0f, 0.85f, 0.2f, a });
+        Renderer::DrawFillRect(panelX + 306.0f, panelY + 38.0f, 1.0f, panelH - 70.0f, { 1.0f, 1.0f, 1.0f, 0.25f * a });
+        if (!level.intelList.empty())
+            HWWrap("Normal", level.intelList[0].text, panelX + 14.0f, panelY + 38.0f, 282.0f, 0.7f,
+                   { 1.0f, 1.0f, 1.0f, a }, panelY + panelH - 26.0f);
+
+        // Musuh yang muncul di misi ini (dari waves.xml), nama dan senjata dari craft.xml.
+        std::vector<const CraftDef*> foes;
+        for (const WaveDef& w : level.waves) {
+            for (const WaveCraftEntry& e : w.craftList) {
+                auto it = mCraftDefs.find(e.craftId);
+                if (it == mCraftDefs.end()) continue;
+                bool dup = false;
+                for (const CraftDef* f : foes) if (f == &it->second) dup = true;
+                if (!dup) foes.push_back(&it->second);
             }
         }
+        const float nh = FontRenderer::GetStringHeight("Normal", 0.7f) + 4.0f;
+        const int per = std::max(1, std::min(6, (int)((panelH - 52.0f - 28.0f) / nh)));
+        const int pages = std::max(1, ((int)foes.size() + per - 1) / per);
+        const int page = ((int)((t - 1.9f) / 3.0f)) % pages;
+        std::string head = "DAFTAR MUSUH";
+        if (pages > 1) head += "  " + std::to_string(page + 1) + "/" + std::to_string(pages);
+        FontRenderer::DrawString("Normal", head, panelX + 322.0f, panelY + 34.0f, { 0.3f, 1.0f, 0.3f, a }, 0.8f);
+        float ey = panelY + 54.0f;
+        for (int n = page * per; n < (page + 1) * per && n < (int)foes.size(); ++n) {
+            const CraftDef& c = *foes[n];
+            const float nameW = FontRenderer::GetStringWidth("Normal", c.desc, 0.7f);
+            FontRenderer::DrawString("Normal", c.desc, panelX + 322.0f, ey, { 1.0f, 1.0f, 1.0f, a }, 0.7f);
+            if (!c.arms.empty() && c.arms != "None" && nameW + FontRenderer::GetStringWidth("Normal", c.arms, 0.5f) < 262.0f)
+                FontRenderer::DrawString("Normal", c.arms, panelX + 322.0f + nameW + 8.0f, ey + 2.0f, { 1.0f, 0.7f, 0.3f, a }, 0.5f);
+            ey += nh;
+        }
+        FontRenderer::DrawString("Normal", "KETUK LAYAR UNTUK MULAI", SCREEN_WIDTH * 0.5f, panelY + panelH - 24.0f,
+                                 { 0.6f, 1.0f, 0.6f, a * (0.6f + 0.4f * pulse) }, 1.0f, ALIGN_CENTER);
+    } else if (a <= 0.01f) {
+        FontRenderer::DrawString("RubberStampLET20", mCurrentLevelIndex < (int)mLevels.size() ? mLevels[mCurrentLevelIndex].name : std::string(),
+                                 SCREEN_WIDTH * 0.5f, 14.0f, { 1.0f, 0.85f, 0.2f, 0.4f + 0.6f * pulse }, 1.0f, ALIGN_CENTER);
     }
-    FontRenderer::DrawString("Normal", "KETUK LAYAR UNTUK MULAI", SCREEN_WIDTH * 0.5f, panelY + panelH - 24.0f,
-                             { 0.6f, 1.0f, 0.6f, 0.6f + 0.4f * pulse }, 1.0f, ALIGN_CENTER);
     return;
     }
 #endif
 """)
-
 
 
 # ===== v14b: dua mode kontrol (otomatis / manual) di menu Opsi, disimpan di settings.ini =====
@@ -654,6 +726,194 @@ sub(G, "        board.SetTarget(tx, ty);\n        board.SetDriveOverride(true, a
     }
 #else""")
 
+# ===== v15: Armory bisa disentuh (pilih senjata, +, -, ADVANCE), tank tampil di lingkaran tengah =====
+sub(G, '#include "TouchButtons.h"', '#include "TouchButtons.h"\n#include "game/Gfx.h"')
+sub(G, "    constexpr int kWeapons = UP_STATIC - UP_ORBS + 1;\n", r"""    constexpr int kWeapons = UP_STATIC - UP_ORBS + 1;
+#ifdef __ANDROID__
+    if (input.touchPressed) {
+        const float tx = input.touchX, ty = input.touchY;
+        if (InRect(tx, ty, 235.0f, 410.0f, 170.0f, 70.0f)) {             // tombol ADVANCE
+            AudioSystem::PlaySoundId(SND_BUTTONDOWN);
+            mCurrentLevelIndex++;
+            mState = (mCurrentLevelIndex >= NUM_CAMPAIGN_MISSIONS) ? STATE_TITLE : STATE_MISSION_SELECT;
+            return;
+        }
+        static const float kRowY[3] = { 60.0f, 160.0f, 260.0f };
+        for (int i = 0; i < kWeapons; ++i) {
+            const bool left = i < 3;
+            const float cy = kRowY[i % 3], bx = left ? 161.0f : 478.0f;
+            if (!InRect(tx, ty, left ? 5.0f : 445.0f, cy - 48.0f, 190.0f, 96.0f)) continue;
+            mArmorySelection = i;
+            int& lv = mApp.up[UP_ORBS + i];
+            if (InRect(tx, ty, bx - 24.0f, cy - 36.0f, 48.0f, 36.0f)) {         // tombol +
+                if (mUpgradePoints > 0 && lv < 3) {
+                    ++lv; --mUpgradePoints;
+                    AudioSystem::PlaySoundId(SND_UPGRADE);
+                } else {
+                    AudioSystem::PlaySoundId(SND_DENIED);
+                }
+            } else if (InRect(tx, ty, bx - 24.0f, cy, 48.0f, 36.0f)) {          // tombol -
+                if (lv > 0) { --lv; ++mUpgradePoints; AudioSystem::PlaySoundId(SND_BUTTONUP); }
+                else AudioSystem::PlaySoundId(SND_DENIED);
+            } else {
+                AudioSystem::PlaySoundId(SND_MAPOVER);
+            }
+            break;
+        }
+        return;
+    }
+#endif
+""")
+
+sub(G, "    // Central screen: selected weapon and remaining points.\n", r"""#ifdef __ANDROID__
+    {
+        // Cahaya di sekeliling slot yang dipilih.
+        if (Texture* g = TextureManager::Get("armoryglow")) {
+            const float cy = (float)(mArmorySelection % 3) * 100.0f + 60.0f;
+            const Rect area = { mArmorySelection < 3 ? 5.0f : 445.0f, cy - 48.0f, 190.0f, 96.0f };
+            const Rect src = { area.x * g->width / 640.0f, area.y * g->height / 480.0f, area.w * g->width / 640.0f, area.h * g->height / 480.0f };
+            Renderer::SetAdditiveBlend(true);
+            Renderer::SetColor({ 1.0f, 1.0f, 1.0f, 0.55f + 0.25f * std::sin(mMenuGlowAnim) });
+            Renderer::DrawTexture(g, area, src);
+            Renderer::SetColor(Color4f::White());
+            Renderer::SetAdditiveBlend(false);
+        }
+        // Tank beserta senjata yang sudah dipasang, di lingkaran hijau bawah.
+        Gfx::Reset();
+        const float s = 1.15f, tx = 320.0f, ty = 380.0f;
+        const float now = (float)SDL_GetTicks() * 0.001f;
+        auto spr = [&](const char* name, float x, float y, bool centered, int col, int row) {
+            Texture* tex = TextureManager::Get(name);
+            if (!tex) return;
+            const int cw = tex->GetCelWidth(), ch = tex->GetCelHeight();
+            const float dw = cw * s, dh = ch * s;
+            Gfx::DrawImageRect(tex, (int)(centered ? x - dw * 0.5f : x), (int)(centered ? y - dh * 0.5f : y), (int)dw, (int)dh,
+                               cw * col, ch * row, cw, ch);
+        };
+        const int gunCol = std::max(0, std::min(20, 10 + (int)std::lround(std::sin(now * 1.5f) * 7.0f)));
+        const int tread = (int)(now * 6.0f) % 9;
+        const int* up = mApp.up;
+        spr("tankshadow", tx, ty + 22.0f * s, true, 0, 0);
+        spr("tank", tx, ty, true, tread, 0);
+        spr("gun", tx - 40.0f * s, ty - 52.0f * s, false, gunCol, up[UP_SPREAD]);
+        if (up[UP_LASER] > 0) spr("lasers", tx - 40.0f * s, ty - 42.0f * s, false, gunCol, up[UP_LASER] - 1);
+        if (up[UP_FLAK] > 0) spr("flakguns", tx - 40.0f * s, ty - 52.0f * s, false, gunCol, up[UP_FLAK] - 1);
+        if (up[UP_HOMING] > 0) spr("homing", tx, ty - 2.0f * s, true, up[UP_HOMING] - 1, 0);
+        if (up[UP_STATIC] > 0) spr("staticstrike", tx, ty + 4.0f * s, true, 0, up[UP_STATIC] - 1);
+        const int nr = up[UP_ROCKETS];
+        if (nr > 0) {
+            const double a = (gunCol * 9.0 - 4.0) * 0.017453292520882225, side = a + 1.5707963268794;
+            const double bx = tx - std::cos(a) * 12.0 * s, by = (ty - 12.0 * s) - std::sin(a) * 12.0 * s;
+            for (int i = 0; i < nr; ++i) {
+                int off = (90 / nr) * i;
+                if (nr > 1) off += (nr == 3 ? -8 : 0) - 22;
+                spr("rocketpod", (float)(bx - std::cos(side) * off * s), (float)(by - std::sin(side) * off * s), true, gunCol, 0);
+            }
+        }
+        const int no = std::min(up[UP_ORBS], 3);
+        for (int i = 0; i < no; ++i) {
+            const float th = now * 1.6f + i * 6.2831853f / (float)no;
+            spr("orb", tx + 78.0f * std::cos(th), ty - 18.0f + 24.0f * std::sin(th), true, 0, 0);
+        }
+    }
+#endif
+    // Central screen: selected weapon and remaining points.
+""")
+
+sub(G, """    FontRenderer::DrawString("Normal", "POINTS: " + std::to_string(mUpgradePoints), 316.0f, 140.0f,
+                             { 0.6f, 1.0f, 0.6f, 1.0f }, 1.0f, ALIGN_CENTER);""", r"""    FontRenderer::DrawString("Normal", "POINTS: " + std::to_string(mUpgradePoints), 316.0f, 140.0f,
+                             { 0.6f, 1.0f, 0.6f, 1.0f }, 1.0f, ALIGN_CENTER);
+#ifdef __ANDROID__
+    {
+        static const char* kDesc[WEAPON_COUNT] = {
+            "Bola pelindung mengorbit tank dan menangkis peluru musuh.",
+            "Rudal pengejar otomatis mengunci pesawat musuh.",
+            "Sinar laser menembus dan melukai banyak musuh sekaligus.",
+            "Roket tambahan ditembakkan bersama meriam utama.",
+            "Meriam flak meledak di udara, bagus untuk kerumunan.",
+            "Sambaran listrik menyambar musuh di sekitar tank.",
+        };
+        const int lv = std::clamp(mApp.up[UP_ORBS + mArmorySelection], 0, 3);
+        FontRenderer::DrawString("Normal", "LEVEL: " + std::to_string(lv) + "/3", 316.0f, 168.0f,
+                                 { 1.0f, 0.85f, 0.2f, 1.0f }, 0.9f, ALIGN_CENTER);
+        HWWrap("Normal", kDesc[mArmorySelection], 246.0f, 198.0f, 148.0f, 0.62f, { 0.8f, 1.0f, 0.8f, 1.0f }, 268.0f);
+        FontRenderer::DrawString("Normal", "KETUK + / - UNTUK UPGRADE", 316.0f, 252.0f, { 0.5f, 0.5f, 0.5f, 1.0f }, 0.55f, ALIGN_CENTER);
+    }
+#endif""")
+
+
+# ===== v15: peringatan boss (tempelan DANGER + sirene), suara awal duel boss, suara menang =====
+sub("include/game/Board.h", "    int mNoNukeMsg = 0;         // +0x1dc", "    int mNoNukeMsg = 0;         // +0x1dc\n    int mBossWarn = 0;          // peringatan boss: hitung mundur dalam tick")
+sub("src/game/Board.cpp", "    mBoss = boss.get();\n    mBossBarHidden = true;\n", """    mBoss = boss.get();
+    mBossBarHidden = true;
+    mBossWarn = 450;
+    AudioSystem::PlaySoundId(SND_V_DANGER, 0);
+    AudioSystem::PlaySoundId(SND_AIRRAID, 0);
+    AudioSystem::PlaySoundId(SND_ALERT, 0);
+""")
+sub("src/game/Board.cpp", "    for (auto& m : mMessages) {\n        for (auto& z : m.z) z -= 0.3;\n    }", """    if (mBossWarn > 0) {
+        --mBossWarn;
+        if (mBossWarn > 0 && mBossWarn % 90 == 0) AudioSystem::PlaySoundId(SND_ALERT, 0);   // bip alarm berulang
+    }
+    for (auto& m : mMessages) {
+        for (auto& z : m.z) z -= 0.3;
+    }""")
+sub("src/game/Board.cpp", "        if (c.get() == mBoss && mBoss->hittable) mBossBarHidden = false;", """        if (c.get() == mBoss && mBoss->hittable) {
+            if (mBossBarHidden) AudioSystem::PlaySoundId(SND_BIGTHUD, 0);   // duel boss dimulai
+            mBossBarHidden = false;
+        }""")
+sub("src/game/Board.cpp", "    AudioSystem::PlaySoundId(SND_BOSSBLAST, 0);\n    mGasX = 480.0;", """    AudioSystem::PlaySoundId(SND_BOSSBLAST, 0);
+    AudioSystem::PlaySoundId(SND_V_LEVELCOMPLETE, 0);   // suara menang saat boss tumbang
+    mBossWarn = 0;
+    mGasX = 480.0;""")
+sub("src/game/Board.cpp", "    DrawMessages();\n    DrawHUD();", r"""    if (mBossWarn > 0) {
+        const float t = (float)(450 - mBossWarn);
+        const float blink = 0.5f + 0.5f * std::sin(t * 0.22f);
+        Renderer::DrawFillRect(0.0f, 0.0f, 640.0f, 480.0f, { 1.0f, 0.0f, 0.0f, 0.08f + 0.14f * blink });
+        const float fade = std::min(1.0f, std::min(t / 20.0f, (float)mBossWarn / 40.0f));
+        const float zoom = (1.0f + std::max(0.0f, 1.0f - t / 25.0f) * 2.0f) * 2.2f;   // masuk dari besar, lalu mengecil
+        if (Texture* d = Img("danger")) {
+            Renderer::SetColor({ 1.0f, 1.0f, 1.0f, fade });
+            Renderer::DrawCel(d, 0, 0, 320.0f, 190.0f, true, zoom, zoom);
+            Renderer::SetColor(Color4f::White());
+        }
+        FontRenderer::DrawString("RubberStampLET20", "BOSS MENDEKAT!", 320.0f, 300.0f,
+                                 { 1.0f, 1.0f, 0.2f, fade * (0.6f + 0.4f * blink) }, 1.0f, ALIGN_CENTER);
+    }
+    DrawMessages();
+    DrawHUD();""")
+
+
+# ===== v15: perbaikan suara =====
+# 1) Cooldown suara hanya berdetak saat bermain, jadi di Armory/Debrief suara kedua dst. diam. Detakkan juga di luar permainan.
+sub("src/core/GameEngine.cpp", "    mMenuGlowAnim += 3.0f * dt;\n", """    mMenuGlowAnim += 3.0f * dt;
+    if (mState != STATE_PLAYING) {
+        static float sndAcc = 0.0f;
+        sndAcc = std::min(sndAcc + dt * 100.0f, 20.0f);
+        while (sndAcc >= 1.0f) { sndAcc -= 1.0f; AudioSystem::Tick(); }
+    }
+""")
+# 2) Suara debrief: suara menang sudah dimainkan saat boss tumbang; di sini pakai suara statistik.
+sub("src/core/GameEngine.cpp", "        AudioSystem::PlaySoundId(SND_V_LEVELCOMPLETE);\n        mState = STATE_DEBRIEF;", "        AudioSystem::PlaySoundId(SND_STATS);\n        mState = STATE_DEBRIEF;")
+# 3) Android membedakan huruf besar/kecil: file Swoosh.ogg tidak ketemu sebagai "swoosh". Coba huruf pertama kapital, dan catat yang hilang ke log.txt.
+sub("src/platform/AudioSystem.cpp", "    bool exists = Vfs::Exists(resolved);\n", r"""    bool exists = Vfs::Exists(resolved);
+#ifdef __ANDROID__
+    if (!exists && !name.empty() && name[0] >= 'a' && name[0] <= 'z') {
+        std::string capPath = std::string("Sounds/") + (char)(name[0] - 32) + name.substr(1);
+        if (capPath.find('.') == std::string::npos) capPath += ".ogg";
+        std::string capResolved = Vfs::Resolve(capPath);
+        if (Vfs::Exists(capResolved)) { resolved = capResolved; exists = true; }
+    }
+    if (!exists) std::cerr << "[sfx] tidak ditemukan: " << path << std::endl;
+#endif
+""")
+sub("src/platform/AudioSystem.cpp", "    Mix_Chunk* chunk = exists ? Mix_LoadWAV(resolved.c_str()) : nullptr;\n", r"""    Mix_Chunk* chunk = exists ? Mix_LoadWAV(resolved.c_str()) : nullptr;
+#ifdef __ANDROID__
+    if (exists && !chunk) std::cerr << "[sfx] gagal decode: " << resolved << " " << Mix_GetError() << std::endl;
+#endif
+""")
+
+
 # Susun proyek Android
 for name in ("SDL", "SDL_image", "SDL_mixer"):
     if name != "SDL": shutil.copytree(name, J/name)
@@ -683,11 +943,32 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 public class HWActivity extends SDLActivity {
     @Override protected String[] getLibraries() {
         return new String[] {"SDL2", "SDL2_image", "SDL2_mixer", "main"};
     }
     private boolean asked = false;
+    // Sembunyikan bilah status dan tombol navigasi (geser dari tepi untuk memunculkan sementara).
+    private void hideBars() {
+        try {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            getWindow().setAttributes(lp);
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                c.hide(WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } catch (Throwable e) { }
+    }
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideBars();
+    }
     @Override protected void onCreate(Bundle b) {
         boolean need = !Environment.isExternalStorageManager();
         if (need) {
@@ -695,6 +976,7 @@ public class HWActivity extends SDLActivity {
             try { android.system.Os.setenv("HW_NEEDPERM", "1", true); } catch (Exception e) { }
         }
         super.onCreate(b);
+        hideBars();
         if (need) {
             asked = true;
             startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
@@ -703,6 +985,7 @@ public class HWActivity extends SDLActivity {
     }
     @Override protected void onResume() {
         super.onResume();
+        hideBars();
         // Izin baru aktif: mulai ulang proses supaya game bisa membaca /sdcard.
         if (asked && Environment.isExternalStorageManager()) {
             asked = false;
