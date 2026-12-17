@@ -1398,6 +1398,49 @@ s = atStart(s, "RenderTitle", r"""#ifdef __ANDROID__
 (R/G).write_text(s)
 
 
+# ===== v20: tombol ARMORY di layar HEROES =====
+sub(G, "static bool gHWHeroes = false;      // layar HEROES terbuka",
+    "static bool gHWHeroes = false;      // layar HEROES terbuka\nstatic bool gHWFromHeroes = false;  // Armory dibuka dari HEROES")
+# Armory hanya bisa dibuka kalau sudah ada simpanan setelah misi 1. mCurrentLevelIndex = misi terakhir yang selesai,
+# sama seperti Armory biasa, jadi simpan otomatis dan ADVANCE tidak melompati misi.
+sub(G, """        if (gHWHeroes) {
+            if (hwIn.touchPressed || hwIn.pausePressed) {""", """        if (gHWHeroes) {
+            if (hwIn.touchPressed && HWHit(hwIn.touchX, hwIn.touchY, 170.0f, 356.0f, 300.0f, 40.0f)) {   // tombol ARMORY
+                int lv = 0, pts = 0;
+                if (HWLoadProgress(lv, pts, mApp.up) && lv >= 1) {
+                    mCurrentLevelIndex = lv - 1;
+                    mUpgradePoints = pts;
+                    gHWHeroes = false;
+                    gHWFromHeroes = true;
+                    mState = STATE_ARMORY;
+                    AudioSystem::PlaySound("buttondown", 0.5f);
+                } else {
+                    AudioSystem::PlaySound("denied", 0.5f);
+                }
+                return;
+            }
+            if (hwIn.touchPressed || hwIn.pausePressed) {""")
+# KEMBALI dari Armory: balik ke HEROES kalau dibuka dari sana
+sub(G, """            HW_SAVE_AT(mCurrentLevelIndex + 1);
+            mState = STATE_TITLE;
+""", """            HW_SAVE_AT(mCurrentLevelIndex + 1);
+            gHWHeroes = gHWFromHeroes;
+            mState = STATE_TITLE;
+""")
+# Keluar dari Armory lewat jalan lain (ADVANCE) menghapus penanda
+sub(G, "    if (mState != STATE_PLAYING) {\n        static float sndAcc = 0.0f;",
+"""#ifdef __ANDROID__
+    if (mState != STATE_TITLE && mState != STATE_ARMORY) gHWFromHeroes = false;
+#endif
+    if (mState != STATE_PLAYING) {
+        static float sndAcc = 0.0f;""")
+# Tata letak layar HEROES: panel sedikit lebih tinggi untuk tombol ARMORY
+sub(G, 'HWPanel("HEROES", 70.0f, 350.0f);', 'HWPanel("HEROES", 70.0f, 370.0f);')
+sub(G, 'FontRenderer::DrawString("Normal", "KETUK LAYAR UNTUK KEMBALI", 320.0f, 382.0f, { 0.6f, 0.6f, 0.6f, 1.0f }, 0.7f, ALIGN_CENTER);',
+"""HWButton(356.0f, 40.0f, "ARMORY", (has && lv >= 1) ? "" : "TERKUNCI", has && lv >= 1);
+        FontRenderer::DrawString("Normal", (has && lv >= 1) ? "KETUK DI LUAR TOMBOL UNTUK KEMBALI" : "SELESAIKAN MISI 1 UNTUK MEMBUKA ARMORY",
+                                 320.0f, 410.0f, { 0.6f, 0.6f, 0.6f, 1.0f }, 0.6f, ALIGN_CENTER);""")
+
 # Susun proyek Android
 for name in ("SDL", "SDL_image", "SDL_mixer"):
     if name != "SDL": shutil.copytree(name, J/name)
