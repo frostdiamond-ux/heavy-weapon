@@ -25,12 +25,52 @@ sub("include/GLPlatform.h", "#ifdef __vita__\n#include <vitaGL.h>\n", """#ifdef 
 """)
 sub("src/render/Renderer.cpp", "#ifndef __vita__", "#if !defined(__vita__) && !defined(__ANDROID__)", 2)
 
-sub("src/main.cpp", "int main(int argc, char* argv[]) {", """#ifdef __ANDROID__
+sub("src/main.cpp", "int main(int argc, char* argv[]) {", r"""#ifdef __ANDROID__
 #include <unistd.h>
+#include <dirent.h>
+#include <strings.h>
+#include <stdlib.h>
+#include <stdio.h>
+// Folder data valid = punya subfolder "data" dan "Images" (huruf besar/kecil bebas).
+static bool HWHasData(const char* dir) {
+    DIR* d = opendir(dir);
+    if (!d) return false;
+    bool hasData = false, hasImages = false;
+    while (dirent* e = readdir(d)) {
+        if (!strcasecmp(e->d_name, "data")) hasData = true;
+        if (!strcasecmp(e->d_name, "Images")) hasImages = true;
+    }
+    closedir(d);
+    return hasData && hasImages;
+}
+// Cari folder data, pindah ke sana, dan alihkan log ke log.txt di folder itu.
+static bool HWSetupStorage() {
+    static const char* dirs[] = {
+        "/sdcard/HeavyWeapon", "/storage/emulated/0/HeavyWeapon",
+        "/sdcard/Download/HeavyWeapon", "/sdcard/Heavy Weapon Deluxe"
+    };
+    for (;;) {
+        for (const char* d : dirs) {
+            if (HWHasData(d) && chdir(d) == 0) {
+                if (!freopen("log.txt", "w", stderr)) return true;
+                fprintf(stderr, "Folder data: %s\n", d);
+                return true;
+            }
+        }
+        // Izin file belum diberikan: tunggu. Aplikasi dimulai ulang otomatis setelah izin aktif.
+        if (!getenv("HW_NEEDPERM")) break;
+        usleep(500000);
+    }
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Heavy Weapon",
+        "Data game tidak ditemukan.\n\n"
+        "Folder data, Fonts, Images, Music, dan Sounds harus berada langsung di dalam "
+        "/sdcard/HeavyWeapon.\n\nPastikan juga akses semua file sudah aktif.", nullptr);
+    return false;
+}
 #endif
 int main(int argc, char* argv[]) {
 #ifdef __ANDROID__
-    chdir("/sdcard/HeavyWeapon");
+    if (!HWSetupStorage()) return 1;
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 #endif""")
@@ -43,6 +83,23 @@ sub("src/main.cpp", "    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);", """    SDL
 sub("src/main.cpp", "SDL_WINDOW_ALLOW_HIGHDPI;", """SDL_WINDOW_ALLOW_HIGHDPI;
 #ifdef __ANDROID__
     winFlags |= SDL_WINDOW_FULLSCREEN;
+#endif""")
+# Catat versi GL dan ukuran layar ke log.txt
+sub("src/main.cpp", "    SDL_GL_SetSwapInterval(1); // VSync enabled", """    SDL_GL_SetSwapInterval(1); // VSync enabled
+#ifdef __ANDROID__
+    {
+        int dw = 0, dh = 0;
+        SDL_GL_GetDrawableSize(window, &dw, &dh);
+        std::cerr << "GL_VERSION=" << (const char*)glGetString(GL_VERSION)
+                  << " GL_RENDERER=" << (const char*)glGetString(GL_RENDERER)
+                  << " layar=" << dw << "x" << dh << std::endl;
+    }
+#endif""")
+# Beri pesan di layar kalau engine gagal start
+sub("src/main.cpp", "            exitCode = 1;", """            exitCode = 1;
+#ifdef __ANDROID__
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Heavy Weapon",
+                "Game gagal dimulai. Lihat log.txt di folder HeavyWeapon.", nullptr);
 #endif""")
 
 f = "src/platform/InputManager.cpp"
@@ -94,11 +151,30 @@ public class HWActivity extends SDLActivity {
     @Override protected String[] getLibraries() {
         return new String[] {"SDL2", "SDL2_image", "SDL2_mixer", "main"};
     }
+    private boolean asked = false;
     @Override protected void onCreate(Bundle b) {
+        boolean need = !Environment.isExternalStorageManager();
+        if (need) {
+            // Beri tahu kode native supaya menunggu izin, bukan langsung gagal.
+            try { android.system.Os.setenv("HW_NEEDPERM", "1", true); } catch (Exception e) { }
+        }
         super.onCreate(b);
-        if (!Environment.isExternalStorageManager())
+        if (need) {
+            asked = true;
             startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                 Uri.parse("package:" + getPackageName())));
+        }
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        // Izin baru aktif: mulai ulang proses supaya game bisa membaca /sdcard.
+        if (asked && Environment.isExternalStorageManager()) {
+            asked = false;
+            Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            startActivity(i);
+            Runtime.getRuntime().exit(0);
+        }
     }
 }
 """)
