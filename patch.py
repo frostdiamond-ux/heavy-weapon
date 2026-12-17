@@ -178,6 +178,7 @@ sub("src/platform/AudioSystem.cpp", '    std::string resolved = Vfs::Resolve(pla
 (R/"include/TouchButtons.h").write_text(r"""#pragma once
 #include "Renderer.h"
 #include "FontRenderer.h"
+#include <cmath>
 
 namespace HeavyWeapon {
 
@@ -186,7 +187,7 @@ struct TouchBtn { float x, y, w, h; const char* label; };
 // Koordinat logis 640x480.
 inline const TouchBtn* TouchBtns(int& n) {
     static const TouchBtn b[] = {
-        { 584.0f, 296.0f, 50.0f, 50.0f, "NUKE" },
+        { 536.0f,  36.0f, 42.0f, 28.0f, "NUKE" },
         { 592.0f,  36.0f, 42.0f, 28.0f, "II" },
     };
     n = 2;
@@ -204,12 +205,35 @@ inline int TouchBtnAt(float x, float y) {
     return -1;
 }
 
+// Ikon nuke (simbol radiasi): lingkaran kuning dengan tiga bilah hitam, digambar per baris piksel.
+inline void DrawNukeIcon(float cx, float cy) {
+    const int R = 12;
+    for (int y = -R; y <= R; ++y) {
+        int start = -R, kind = 0;                       // 0 = kosong, 1 = kuning, 2 = hitam
+        for (int x = -R; x <= R + 1; ++x) {
+            int k = 0;
+            const float d = std::sqrt((float)(x * x + y * y));
+            if (x <= R && d <= R + 0.3f) {
+                float a = std::atan2((float)-y, (float)x) * 57.29578f + 360.0f;
+                const bool blade = std::fmod(a - 60.0f, 120.0f) < 60.0f;   // bilah di atas, kiri bawah, kanan bawah
+                k = (d <= 2.5f || (blade && d >= 4.5f && d <= 10.0f)) ? 2 : 1;
+            }
+            if (k != kind) {
+                if (kind == 1) Renderer::DrawFillRect(cx + start, cy + y, (float)(x - start), 1.0f, { 1.0f, 0.82f, 0.05f, 1.0f });
+                if (kind == 2) Renderer::DrawFillRect(cx + start, cy + y, (float)(x - start), 1.0f, { 0.05f, 0.05f, 0.05f, 1.0f });
+                start = x; kind = k;
+            }
+        }
+    }
+}
+
 inline void DrawTouchButtons() {
     int n = 0;
     const TouchBtn* b = TouchBtns(n);
     for (int i = 0; i < n; ++i) {
         Renderer::DrawFillRect(b[i].x, b[i].y, b[i].w, b[i].h, { 0.0f, 0.0f, 0.0f, 0.45f });
         Renderer::DrawRect(b[i].x, b[i].y, b[i].w, b[i].h, { 1.0f, 1.0f, 1.0f, 0.85f });
+        if (i == 0) { DrawNukeIcon(b[i].x + b[i].w * 0.5f, b[i].y + b[i].h * 0.5f); continue; }
         FontRenderer::DrawString("Normal", b[i].label, b[i].x + b[i].w * 0.5f, b[i].y + b[i].h * 0.5f - 8.0f,
                                  { 1.0f, 1.0f, 1.0f, 0.95f }, 1.0f, ALIGN_CENTER);
     }
@@ -576,6 +600,18 @@ void GameEngine::UpdateMissionSelect(float dt) {
         // Ketukan pertama saat animasi berjalan = lewati animasi, bukan mulai misi.
         if (input.touchPressed && now - gMsT0 < 2200) { gMsT0 = now - 2200; return; }
     }
+    // Setelah kampanye tamat: panah kiri/kanan memilih misi yang ingin dimainkan ulang.
+    if (gHWDone && input.touchPressed && input.touchY >= 200.0f && input.touchY <= 280.0f) {
+        int d = 0;
+        if (input.touchX <= 64.0f) d = -1;
+        else if (input.touchX >= 576.0f) d = 1;
+        if (d != 0) {
+            mCurrentLevelIndex = (mCurrentLevelIndex + d + NUM_CAMPAIGN_MISSIONS) % NUM_CAMPAIGN_MISSIONS;
+            HW_SAVE_AT(mCurrentLevelIndex);
+            AudioSystem::PlaySound("buttondown", 0.5f);
+            return;
+        }
+    }
 #endif
 """)
 
@@ -633,6 +669,14 @@ sub(G, "void GameEngine::RenderMissionSelect() {\n", r"""void GameEngine::Render
         }
     }
 
+    if (gHWDone) {
+        for (int side = 0; side < 2; ++side) {
+            const float bx = side == 0 ? 4.0f : 576.0f;
+            Renderer::DrawFillRect(bx, 205.0f, 60.0f, 70.0f, { 0.0f, 0.0f, 0.0f, 0.55f });
+            Renderer::DrawRect(bx, 205.0f, 60.0f, 70.0f, { 1.0f, 0.85f, 0.2f, 0.95f });
+            FontRenderer::DrawString("RubberStampLET42", side == 0 ? "<" : ">", bx + 30.0f, 215.0f, { 1.0f, 1.0f, 1.0f, 1.0f }, 1.0f, ALIGN_CENTER);
+        }
+    }
     // Panel briefing + daftar musuh muncul setelah zoom selesai.
     const float a = HWSmooth((t - 1.9f) / 0.5f);
     if (a > 0.01f && idx < (int)mLevels.size()) {
@@ -953,9 +997,13 @@ sub("src/game/Board.cpp", "    mBossWarn = 0;\n    mGasX = 480.0;", "    mBossWa
 # 3) Simpan / lanjut kampanye (progress.sav di folder data)
 sub(G, '#include "game/Gfx.h"', r"""#include "game/Gfx.h"
 #include <cstdio>
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
 namespace HeavyWeapon {
 #ifdef __ANDROID__
 // Kemajuan kampanye: misi berikutnya, poin upgrade, dan level senjata. Disimpan di ./progress.sav (folder HeavyWeapon).
+static bool gHWDone = false;   // kampanye pernah tamat: layar peta boleh memilih misi
 static int HWUpIdx(int* idx) {
     int n = 0;
     idx[n++] = UP_SPREAD;
@@ -967,7 +1015,7 @@ static void HWSaveProgress(int level, int points, const int* up) {
     const int n = HWUpIdx(idx);
     FILE* f = fopen("./progress.sav", "w");
     if (!f) return;
-    fprintf(f, "level=%d\npoints=%d\n", level, points);
+    fprintf(f, "level=%d\npoints=%d\ndone=%d\n", level, points, gHWDone ? 1 : 0);
     for (int k = 0; k < n; ++k) fprintf(f, "up%d=%d\n", k, up[idx[k]]);
     fclose(f);
 }
@@ -982,6 +1030,7 @@ static bool HWLoadProgress(int& level, int& points, int* up) {
         int a = 0, b = 0;
         if (sscanf(line, "level=%d", &a) == 1) lv = a;
         else if (sscanf(line, "points=%d", &a) == 1) pt = a;
+        else if (sscanf(line, "done=%d", &a) == 1) gHWDone = (a != 0);
         else if (sscanf(line, "up%d=%d", &a, &b) == 2 && a >= 0 && a < n) vals[a] = b;
     }
     fclose(f);
@@ -990,15 +1039,28 @@ static bool HWLoadProgress(int& level, int& points, int* up) {
     level = lv; points = pt;
     return true;
 }
-static void HWClearProgress() { remove("./progress.sav"); }
-// lv >= jumlah misi = kampanye tamat: hapus simpanan.
-#define HW_SAVE_AT(lv) do { const int hwL = (lv); if (hwL >= NUM_CAMPAIGN_MISSIONS) HWClearProgress(); else HWSaveProgress(hwL, mUpgradePoints, mApp.up); } while (0)
+// lv >= jumlah misi = kampanye tamat: simpanan TIDAK dihapus, hanya ditandai tamat (misi bisa dipilih ulang).
+#define HW_SAVE_AT(lv) do { int hwL = (lv); if (hwL >= NUM_CAMPAIGN_MISSIONS) { gHWDone = true; hwL = NUM_CAMPAIGN_MISSIONS - 1; } HWSaveProgress(hwL, mUpgradePoints, mApp.up); } while (0)
 #endif
 }""")
 
 # Dari Title menekan MISSION -> lanjutkan dari simpanan (misi berikutnya + upgrade)
 sub("src/core/GameEngine.cpp", "    if (mState != STATE_PLAYING) {\n        static float sndAcc = 0.0f;", r"""#ifdef __ANDROID__
     {
+        static bool hwLoadHidden = false;
+        if (!hwLoadHidden) {
+            hwLoadHidden = true;   // frame pertama: tutup layar loading
+            JNIEnv* env = (JNIEnv*)SDL_AndroidGetJNIEnv();
+            jobject act = (jobject)SDL_AndroidGetActivity();
+            if (env && act) {
+                jclass cls = env->GetObjectClass(act);
+                jmethodID mid = cls ? env->GetMethodID(cls, "hideLoading", "()V") : nullptr;
+                if (mid) env->CallVoidMethod(act, mid);
+                if (env->ExceptionCheck()) env->ExceptionClear();
+                if (cls) env->DeleteLocalRef(cls);
+                env->DeleteLocalRef(act);
+            }
+        }
         static int hwPrevState = -1;
         const int hwCur = (int)mState;
         if (hwPrevState == (int)STATE_TITLE && hwCur == (int)STATE_MISSION_SELECT) {
@@ -1055,6 +1117,274 @@ sub(G, "    // Central screen: selected weapon and remaining points.\n", r"""#if
 """)
 
 
+# ===== v17: GET READY di awal stage, musik battle lebih pelan, tombol SIMPAN, menu OPSI/JEDA baru, layar HEROES =====
+import re
+
+# 1) GET READY + suaranya (id 57, sama dengan saat tank hidup lagi) di awal setiap stage
+sub("include/game/Board.h", "    int mBossWarn = 0;          // peringatan boss: hitung mundur dalam tick",
+    "    int mBossWarn = 0;          // peringatan boss: hitung mundur dalam tick\n    int mHWReadyTick = 0;       // penghitung untuk GET READY di awal stage")
+sub("src/game/Board.cpp", "    if (mBossWarn > 0) {\n        --mBossWarn;",
+r"""    if (mHWReadyTick < 60 && ++mHWReadyTick == 60) {
+        AudioSystem::PlaySoundId(57, 0);
+        ShowMessage("GET READY");
+    }
+    if (mBossWarn > 0) {
+        --mBossWarn;""")
+
+# 2) Volume musik saat bertempur (0-128). Kecilkan/besarkan angka HW_BATTLE_VOL sesuai selera.
+sub(G, "    if (mState != STATE_PLAYING) {\n        static float sndAcc = 0.0f;",
+r"""#ifdef __ANDROID__
+    {
+        const int HW_BATTLE_VOL = 72, HW_MENU_VOL = 128;
+        static bool hwBattle = false;
+        if (mState == STATE_PLAYING) hwBattle = true;
+        else if (mState == STATE_TITLE || mState == STATE_MISSION_SELECT || mState == STATE_DEBRIEF) hwBattle = false;
+        Mix_VolumeMusic(hwBattle ? HW_BATTLE_VOL : HW_MENU_VOL);
+    }
+#endif
+    if (mState != STATE_PLAYING) {
+        static float sndAcc = 0.0f;""")
+
+# Alat gambar bersama untuk OPSI, JEDA, dan HEROES
+sub(G, "#define HW_SAVE_AT(lv)", r"""static bool gHWHeroes = false;      // layar HEROES terbuka
+static uint32_t gHWSavedAt = 0;     // waktu tombol SIMPAN ditekan
+static void HWPanel(const char* title, float y, float h) {
+    Renderer::DrawFillRect(0.0f, 0.0f, 640.0f, 480.0f, { 0.0f, 0.0f, 0.0f, 1.0f });
+    if (Texture* bg = TextureManager::Get("mainmenu")) {
+        Renderer::SetColor({ 0.28f, 0.28f, 0.34f, 1.0f });
+        Renderer::DrawTexture(bg, Rect{ 0.0f, 0.0f, 640.0f, 480.0f }, Rect{ 0.0f, 0.0f, (float)bg->width, (float)bg->height });
+        Renderer::SetColor(Color4f::White());
+    }
+    Renderer::DrawFillRect(120.0f, y, 400.0f, h, { 0.05f, 0.06f, 0.08f, 0.93f });
+    Renderer::DrawRect(120.0f, y, 400.0f, h, { 0.75f, 0.78f, 0.82f, 1.0f });
+    Renderer::DrawRect(124.0f, y + 4.0f, 392.0f, h - 8.0f, { 0.35f, 0.37f, 0.40f, 1.0f });
+    Renderer::DrawFillRect(124.0f, y + 4.0f, 392.0f, 50.0f, { 0.22f, 0.12f, 0.02f, 1.0f });
+    Renderer::DrawFillRect(124.0f, y + 54.0f, 392.0f, 3.0f, { 1.0f, 0.65f, 0.1f, 1.0f });
+    FontRenderer::DrawString("RubberStampLET42", title, 320.0f, y + 8.0f, { 1.0f, 0.75f, 0.15f, 1.0f }, 1.0f, ALIGN_CENTER);
+}
+// Tombol: label di tengah, atau label di kiri dan nilainya di kanan.
+static void HWButton(float y, float h, const std::string& label, const std::string& value, bool lit) {
+    Renderer::DrawFillRect(170.0f, y, 300.0f, h, { 0.05f, 0.14f, lit ? 0.55f : 0.32f, 1.0f });
+    Renderer::DrawFillRect(172.0f, y + 2.0f, 296.0f, h * 0.4f, { 0.3f, 0.55f, 1.0f, 0.22f });
+    Renderer::DrawRect(170.0f, y, 300.0f, h, { 0.4f, lit ? 1.0f : 0.75f, 1.0f, 1.0f });
+    const float ty = y + h * 0.5f - 10.0f;
+    if (value.empty()) {
+        FontRenderer::DrawString("RubberStampLET20", label, 320.0f, ty, Color4f::White(), 1.0f, ALIGN_CENTER);
+    } else {
+        FontRenderer::DrawString("RubberStampLET20", label, 184.0f, ty, Color4f::White());
+        FontRenderer::DrawString("RubberStampLET20", value, 412.0f, ty, { 0.4f, 1.0f, 0.4f, 1.0f }, 1.0f, ALIGN_CENTER);
+    }
+}
+#define HW_SAVE_AT(lv)""")
+
+# 3) Menu JEDA: tambah tombol SIMPAN
+s = (R/G).read_text()
+a = s.index("    // Menu jeda: LANJUT / MUSIK")
+z = s.index("    return;\n#endif\n    if (input.musicTogglePressed ||", a)
+s = s[:a] + r"""    // Menu jeda: LANJUT / SIMPAN / MUSIK / KONTROL / KE MENU UTAMA.
+    if (input.pausePressed || input.confirmPressed) { mState = STATE_PLAYING; return; }
+    if (input.touchPressed) {
+        const float x = input.touchX, y = input.touchY;
+        const bool survival = mBoard && mBoard->Survival();
+        if (InRect(x, y, 170.0f, 112.0f, 300.0f, 46.0f)) { mState = STATE_PLAYING; return; }
+        if (InRect(x, y, 170.0f, 168.0f, 300.0f, 46.0f)) {
+            if (!survival) {
+                HW_SAVE_AT(mCurrentLevelIndex);
+                gHWSavedAt = SDL_GetTicks();
+                AudioSystem::PlaySound("buttondown", 0.5f);
+            } else {
+                AudioSystem::PlaySound("denied", 0.5f);
+            }
+            return;
+        }
+        if (InRect(x, y, 170.0f, 224.0f, 300.0f, 46.0f)) { ToggleMusic(); return; }
+        if (InRect(x, y, 170.0f, 280.0f, 300.0f, 46.0f)) {
+            gManualAim = !gManualAim;
+            SaveSettings(AudioSystem::IsMusicEnabled(), mBestSurvival);
+            AudioSystem::PlaySound("buttondown", 0.5f);
+            return;
+        }
+        if (InRect(x, y, 170.0f, 336.0f, 300.0f, 46.0f)) {
+            if (!survival) HW_SAVE_AT(mCurrentLevelIndex);
+            mState = STATE_TITLE;
+            AudioSystem::PlayMusic("Music/LoveTheme.ogg");
+            return;
+        }
+    }
+""" + s[z:]
+a = s.index("void GameEngine::RenderPaused() {\n#ifdef __ANDROID__\n")
+a = s.index("#ifdef __ANDROID__\n", a)
+z = s.index("    return;\n#endif\n", a)
+s = s[:a] + r"""#ifdef __ANDROID__
+    {
+        HWPanel("JEDA", 46.0f, 388.0f);
+        const bool survival = mBoard && mBoard->Survival();
+        const bool saved = gHWSavedAt != 0 && SDL_GetTicks() - gHWSavedAt < 1500;
+        HWButton(112.0f, 46.0f, "LANJUT", "", true);
+        HWButton(168.0f, 46.0f, survival ? "SIMPAN (KHUSUS MISI)" : (saved ? "TERSIMPAN!" : "SIMPAN"), "", saved);
+        HWButton(224.0f, 46.0f, "MUSIK", AudioSystem::IsMusicEnabled() ? "HIDUP" : "MATI", false);
+        HWButton(280.0f, 46.0f, "KONTROL", gManualAim ? "MANUAL" : "OTOMATIS", false);
+        HWButton(336.0f, 46.0f, "KE MENU UTAMA", "", false);
+        FontRenderer::DrawString("Normal", "SIMPAN MENYIMPAN MISI DAN UPGRADE", 320.0f, 396.0f, { 0.65f, 0.65f, 0.65f, 1.0f }, 0.6f, ALIGN_CENTER);
+    }
+""" + s[z:]
+
+# 4) Menu OPSI baru (posisi baris tetap sama supaya sentuhan tetap pas)
+def atStart(src, name, code):
+    m = re.search(r"void GameEngine::" + name + r"\([^)]*\)\s*(const\s*)?\{[ \t]*\n", src)
+    assert m, "patch gagal: fungsi " + name + " tidak ditemukan"
+    return src[:m.end()] + code + src[m.end():]
+
+s = atStart(s, "RenderOptions", r"""#ifdef __ANDROID__
+    {
+        HWPanel("OPSI", 70.0f, 350.0f);
+        HWButton(140.0f, 40.0f, "MUSIK", AudioSystem::IsMusicEnabled() ? "HIDUP" : "MATI", mOptionsSelection == 0);
+        HWButton(200.0f, 40.0f, "KONTROL", gManualAim ? "MANUAL" : "OTOMATIS", mOptionsSelection == 1);
+        HWButton(260.0f, 40.0f, "KEMBALI", "", mOptionsSelection == 2);
+        FontRenderer::DrawString("Normal", gManualAim ? "MANUAL: TAHAN LAYAR UNTUK GERAK DAN TEMBAK" : "OTOMATIS: GESER JARI, TANK MENEMBAK SENDIRI",
+                                 320.0f, 328.0f, { 0.75f, 0.9f, 1.0f, 1.0f }, 0.6f, ALIGN_CENTER);
+        FontRenderer::DrawString("Normal", "KETUK PILIHAN UNTUK MENGUBAH", 320.0f, 382.0f, { 0.6f, 0.6f, 0.6f, 1.0f }, 0.6f, ALIGN_CENTER);
+        return;
+    }
+#endif
+""")
+
+# 5) HEROES: layar rekor (sebelumnya tombol ini hanya berbunyi "ditolak")
+s = atStart(s, "UpdateTitle", r"""#ifdef __ANDROID__
+    {
+        const InputState& hwIn = InputManager::GetState();
+        if (gHWHeroes) {
+            if (hwIn.touchPressed || hwIn.pausePressed) {
+                gHWHeroes = false;
+                AudioSystem::PlaySound("buttonup", 0.5f);
+            }
+            return;
+        }
+        if (hwIn.touchPressed && hwIn.touchX >= 450.0f && hwIn.touchX <= 620.0f && hwIn.touchY >= 190.0f && hwIn.touchY <= 238.0f) {
+            gHWHeroes = true;
+            AudioSystem::PlaySound("buttondown", 0.5f);
+            return;
+        }
+    }
+#endif
+""")
+s = atStart(s, "RenderTitle", r"""#ifdef __ANDROID__
+    if (gHWHeroes) {
+        int up[64] = { 0 }, lv = 0, pts = 0, total = 0;
+        const bool has = HWLoadProgress(lv, pts, up);
+        int idx[16];
+        const int n = HWUpIdx(idx);
+        for (int k = 0; k < n; ++k) total += up[idx[k]];
+        char best[32];
+        snprintf(best, sizeof best, "%d:%02d", mBestSurvival / 60, mBestSurvival % 60);
+        HWPanel("HEROES", 70.0f, 350.0f);
+        FontRenderer::DrawString("Normal", "REKOR DAN KEMAJUANMU", 320.0f, 134.0f, { 0.75f, 0.9f, 1.0f, 1.0f }, 0.8f, ALIGN_CENTER);
+        HWButton(164.0f, 40.0f, "BERTAHAN", best, false);
+        HWButton(212.0f, 40.0f, "MISI", gHWDone ? "TAMAT" : std::to_string(has ? lv + 1 : 1), false);
+        HWButton(260.0f, 40.0f, "UPGRADE", std::to_string(total), false);
+        HWButton(308.0f, 40.0f, "SISA POIN", std::to_string(has ? pts : 0), false);
+        FontRenderer::DrawString("Normal", "KETUK LAYAR UNTUK KEMBALI", 320.0f, 382.0f, { 0.6f, 0.6f, 0.6f, 1.0f }, 0.7f, ALIGN_CENTER);
+        return;
+    }
+#endif
+""")
+s = s.replace('#include "game/Gfx.h"', '#include "game/Gfx.h"\n#include "TextureManager.h"\n#include <SDL2/SDL_mixer.h>', 1)
+(R/G).write_text(s)
+
+
+# ===== v19: TENTANG developer (link IG/FB) dan konfirmasi keluar =====
+sub(G, "static uint32_t gHWSavedAt = 0;     // waktu tombol SIMPAN ditekan",
+    "static uint32_t gHWSavedAt = 0;     // waktu tombol SIMPAN ditekan\nstatic bool gHWAbout = false;       // layar TENTANG terbuka\nstatic bool gHWAskQuit = false;     // konfirmasi keluar terbuka\nstatic bool HWHit(float x, float y, float l, float t, float w, float h) { return x >= l && x <= l + w && y >= t && y <= t + h; }")
+s = (R/G).read_text()
+# geser teks petunjuk di OPSI supaya ada tempat untuk tombol TENTANG
+for old, new_ in (("320.0f, 328.0f, { 0.75f", "320.0f, 372.0f, { 0.75f"), ("320.0f, 382.0f, { 0.6f, 0.6f, 0.6f, 1.0f }, 0.6f", "320.0f, 396.0f, { 0.6f, 0.6f, 0.6f, 1.0f }, 0.6f")):
+    assert old in s, "patch gagal: " + old
+    s = s.replace(old, new_, 1)
+s = atStart(s, "UpdateOptions", r"""#ifdef __ANDROID__
+    {
+        const InputState& hwIn = InputManager::GetState();
+        const float x = hwIn.touchX, y = hwIn.touchY;
+        if (gHWAbout) {
+            if (hwIn.pausePressed || (hwIn.touchPressed && HWHit(x, y, 170.0f, 336.0f, 300.0f, 44.0f))) {
+                gHWAbout = false;
+                AudioSystem::PlaySound("buttonup", 0.5f);
+            } else if (hwIn.touchPressed && HWHit(x, y, 170.0f, 212.0f, 300.0f, 44.0f)) {
+                SDL_OpenURL("https://www.instagram.com/fiqq_god/");
+            } else if (hwIn.touchPressed && HWHit(x, y, 170.0f, 268.0f, 300.0f, 44.0f)) {
+                SDL_OpenURL("https://www.facebook.com/share/1PWsaAvn6k/");
+            }
+            return;
+        }
+        if (hwIn.touchPressed && HWHit(x, y, 170.0f, 318.0f, 300.0f, 44.0f)) {
+            gHWAbout = true;
+            AudioSystem::PlaySound("buttondown", 0.5f);
+            return;
+        }
+    }
+#endif
+""")
+s = atStart(s, "RenderOptions", r"""#ifdef __ANDROID__
+    if (gHWAbout) {
+        HWPanel("TENTANG", 70.0f, 350.0f);
+        FontRenderer::DrawString("Normal", "TENTANG DEVELOPER", 320.0f, 140.0f, { 0.75f, 0.9f, 1.0f, 1.0f }, 0.8f, ALIGN_CENTER);
+        FontRenderer::DrawString("Normal", "Port Android by : FiqStudio", 320.0f, 172.0f, { 1.0f, 0.85f, 0.2f, 1.0f }, 1.0f, ALIGN_CENTER);
+        HWButton(212.0f, 44.0f, "", "", false);
+        FontRenderer::DrawString("Normal", "IG : @fiqq_god", 320.0f, 224.0f, Color4f::White(), 1.0f, ALIGN_CENTER);
+        HWButton(268.0f, 44.0f, "", "", false);
+        FontRenderer::DrawString("Normal", "FACEBOOK : FiqStudio", 320.0f, 280.0f, Color4f::White(), 1.0f, ALIGN_CENTER);
+        HWButton(336.0f, 44.0f, "KEMBALI", "", true);
+        FontRenderer::DrawString("Normal", "KETUK IG ATAU FACEBOOK UNTUK MEMBUKA", 320.0f, 394.0f, { 0.6f, 0.6f, 0.6f, 1.0f }, 0.6f, ALIGN_CENTER);
+        return;
+    }
+#endif
+""")
+# tombol TENTANG digambar bersama tombol OPSI lainnya
+old = 'HWButton(260.0f, 40.0f, "KEMBALI", "", mOptionsSelection == 2);'
+assert old in s
+s = s.replace(old, old + '\n        HWButton(320.0f, 40.0f, "TENTANG", "", false);', 1)
+s = atStart(s, "UpdateTitle", r"""#ifdef __ANDROID__
+    {
+        const InputState& hwIn = InputManager::GetState();
+        const float x = hwIn.touchX, y = hwIn.touchY;
+        if (gHWAskQuit) {
+            if (hwIn.touchPressed && HWHit(x, y, 170.0f, 220.0f, 300.0f, 48.0f)) {          // YA, KELUAR
+                JNIEnv* env = (JNIEnv*)SDL_AndroidGetJNIEnv();
+                jobject act = (jobject)SDL_AndroidGetActivity();
+                if (env && act) {
+                    jclass cls = env->GetObjectClass(act);
+                    jmethodID mid = cls ? env->GetMethodID(cls, "quitApp", "()V") : nullptr;
+                    if (mid) env->CallVoidMethod(act, mid);
+                    if (env->ExceptionCheck()) env->ExceptionClear();
+                    if (cls) env->DeleteLocalRef(cls);
+                    env->DeleteLocalRef(act);
+                }
+            } else if (hwIn.pausePressed || (hwIn.touchPressed && HWHit(x, y, 170.0f, 284.0f, 300.0f, 48.0f))) {   // TIDAK
+                gHWAskQuit = false;
+                AudioSystem::PlaySound("buttonup", 0.5f);
+            }
+            return;
+        }
+        if (!gHWHeroes && hwIn.touchPressed && HWHit(x, y, 450.0f, 400.0f, 170.0f, 48.0f)) {   // tombol QUIT
+            gHWAskQuit = true;
+            AudioSystem::PlaySound("buttondown", 0.5f);
+            return;
+        }
+    }
+#endif
+""")
+s = atStart(s, "RenderTitle", r"""#ifdef __ANDROID__
+    if (gHWAskQuit) {
+        HWPanel("KELUAR", 100.0f, 270.0f);
+        FontRenderer::DrawString("Normal", "Yakin ingin keluar dari game?", 320.0f, 176.0f, Color4f::White(), 1.0f, ALIGN_CENTER);
+        HWButton(220.0f, 48.0f, "YA, KELUAR", "", false);
+        HWButton(284.0f, 48.0f, "TIDAK", "", true);
+        return;
+    }
+#endif
+""")
+(R/G).write_text(s)
+
+
 # Susun proyek Android
 for name in ("SDL", "SDL_image", "SDL_mixer"):
     if name != "SDL": shutil.copytree(name, J/name)
@@ -1087,6 +1417,10 @@ import android.provider.Settings;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.os.Handler;
+import android.os.Looper;
 public class HWActivity extends SDLActivity {
     @Override protected String[] getLibraries() {
         return new String[] {"SDL2", "SDL2_image", "SDL2_mixer", "main"};
@@ -1118,11 +1452,36 @@ public class HWActivity extends SDLActivity {
         }
         super.onCreate(b);
         hideBars();
+        try {
+            int rid = getResources().getIdentifier("loading_bg", "drawable", getPackageName());
+            if (rid != 0) {
+                ImageView iv = new ImageView(this);
+                iv.setImageResource(rid);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                iv.setBackgroundColor(0xFF000000);
+                loadingView = iv;
+                addContentView(iv, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                // Pengaman: tutup layar loading setelah 60 detik walau sinyal dari game tidak datang.
+                new Handler(Looper.getMainLooper()).postDelayed(new Runnable() { public void run() { hideLoading(); } }, 60000);
+            }
+        } catch (Throwable e) { }
         if (need) {
             asked = true;
             startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                 Uri.parse("package:" + getPackageName())));
         }
+    }
+    private ImageView loadingView;
+    // Dipanggil dari kode native begitu game siap menampilkan frame pertama.
+    public void hideLoading() {
+        runOnUiThread(new Runnable() { public void run() {
+            final ImageView v = loadingView;
+            if (v == null) return;
+            loadingView = null;
+            v.animate().alpha(0f).setDuration(350).withEndAction(new Runnable() { public void run() {
+                try { ((ViewGroup) v.getParent()).removeView(v); } catch (Throwable e) { }
+            } }).start();
+        } });
     }
     @Override protected void onResume() {
         super.onResume();
@@ -1138,10 +1497,25 @@ public class HWActivity extends SDLActivity {
     }
 }
 """)
+# Java: menutup aplikasi (dipanggil dari tombol YA, KELUAR)
+sub(A/"app/src/main/java/org/libsdl/app/HWActivity.java", "    private ImageView loadingView;\n",
+"""    public void quitApp() {
+        runOnUiThread(new Runnable() { public void run() {
+            finishAndRemoveTask();
+            Runtime.getRuntime().exit(0);
+        } });
+    }
+    private ImageView loadingView;
+""")
 m = A/"app/src/main/AndroidManifest.xml"
 sub(m, 'android:name="SDLActivity"', 'android:name="HWActivity"')
 sub(m, "<application", '<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n    <application')
 sub(A/"app/src/main/res/values/strings.xml", ">Game<", ">Heavy Weapon<")
+
+# Latar layar loading: loading.jpg (di akar repo, 2400x1080)
+_ld = A/"app/src/main/res/drawable-nodpi"
+_ld.mkdir(parents=True, exist_ok=True)
+shutil.copy("loading.jpg", _ld/"loading_bg.jpg")
 
 # Ikon aplikasi: pakai icon.png (di akar repo) untuk semua ukuran
 for d in glob.glob(str(A/"app/src/main/res/mipmap-*")):
