@@ -188,10 +188,9 @@ struct TouchBtn { float x, y, w, h; const char* label; };
 inline const TouchBtn* TouchBtns(int& n) {
     static const TouchBtn b[] = {
         { 584.0f, 296.0f, 50.0f, 50.0f, "NUKE" },
-        { 584.0f, 354.0f, 50.0f, 50.0f, "LASER" },
         { 592.0f,  36.0f, 42.0f, 28.0f, "II" },
     };
-    n = 3;
+    n = 2;
     return b;
 }
 
@@ -236,7 +235,6 @@ static bool HWTouchButton(const SDL_Event& e, float x, float y) {
     if (b < 0) return false;
     sHWBtnFingers[sHWNumBtn++] = e.tfinger.fingerId;
     if (b == 0) sHWNukePulse = true;
-    else if (b == 1) sHWLaserPulse = true;
     else sHWPausePulse = true;
     return true;
 }
@@ -371,7 +369,9 @@ sub("src/core/GameEngine.cpp", "    board.SetFiring(input.fireCannon || input.to
         int tx = best ? (int)best->x + 320 : (int)tx0 + 320;
         int ty = best ? (int)best->y : (int)ty0 - 200;
         float axis = 0.0f;
-        if (input.fingerDown) {
+        if (tx0 < -285.0) {
+            axis = 1.0f;   // tank masih di luar layar: biarkan masuk dulu
+        } else if (input.fingerDown) {
             axis = (input.touchX - (float)(320.0 + tx0)) / 40.0f;
             axis = std::max(-1.0f, std::min(1.0f, axis));
         }
@@ -402,7 +402,7 @@ sub("src/core/GameEngine.cpp", "    (void)dt;\n    const InputState& input = Inp
 
 sub("src/core/GameEngine.cpp", "void GameEngine::RenderPaused() {\n", """void GameEngine::RenderPaused() {
 #ifdef __ANDROID__
-    Renderer::DrawFillRect(0.0f, 0.0f, (float)SCREEN_WIDTH, (float)SCREEN_HEIGHT, { 0.0f, 0.0f, 0.0f, 0.7f });
+    Renderer::DrawFillRect(0.0f, 0.0f, (float)SCREEN_WIDTH, (float)SCREEN_HEIGHT, { 0.0f, 0.0f, 0.0f, 0.95f });
     FontRenderer::DrawString("RubberStampLET42", "PAUSED", SCREEN_WIDTH * 0.5f, 100.0f, { 1.0f, 1.0f, 1.0f, 1.0f }, 1.0f, ALIGN_CENTER);
     const std::string labels[3] = { "RESUME", MusicLabel(), "QUIT TO TITLE" };
     const float ys[3] = { 170.0f, 236.0f, 302.0f };
