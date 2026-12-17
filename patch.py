@@ -160,6 +160,21 @@ sub("src/platform/AudioSystem.cpp", '    std::string resolved = Vfs::Resolve(pat
     if (!Vfs::Exists(resolved)) {
         std::cerr << "[AudioSystem] Music not found''')
 
+
+# ===== v8: musik tidak ditemukan lewat jalur relatif -> coba jalur absolut folder data =====
+sub("src/platform/AudioSystem.cpp", '    std::string resolved = Vfs::Resolve(playPath);\n    if (!Vfs::Exists(resolved)) {',
+'''    std::string resolved = Vfs::Resolve(playPath);
+#ifdef __ANDROID__
+    if (!Vfs::Exists(resolved)) {
+        if (const char* hw = getenv("HW_DIR")) {
+            std::string alt = std::string(hw) + "/" + playPath;
+            if (Vfs::Exists(alt)) resolved = alt;
+            else std::cerr << "[AudioSystem] cek juga: " << alt << std::endl;
+        }
+    }
+#endif
+    if (!Vfs::Exists(resolved)) {''')
+
 # ===== Tombol layar: NUKE, LASER, PAUSE =====
 (R/"include/TouchButtons.h").write_text(r"""#pragma once
 #include "Renderer.h"
@@ -338,6 +353,67 @@ sub(r_, "    glBindTexture(GL_TEXTURE_2D, tex->id);\n\n    float u0 = src.x / (f
 
     float u0 = src.x / (float)tex->width;""")
 
+
+
+# ===== v9: tembak otomatis + auto-aim, geser jari = gerak tank, menu pause sentuh =====
+sub("src/core/GameEngine.cpp", '#include "game/Bosses.h"', '#include "game/Bosses.h"\n#include "game/Enemies.h"')
+sub("src/core/GameEngine.cpp", "    board.SetFiring(input.fireCannon || input.touchDown || mOpts.autoFire);", """#ifdef __ANDROID__
+    {
+        // Auto-aim: bidik musuh terdekat di layar. Jari hanya menggeser tank kiri-kanan.
+        const double tx0 = board.TankX(), ty0 = (double)board.TankY() - 12.0;
+        Craft* best = nullptr; double bd = 1e18;
+        for (auto& c : board.Crafts()) {
+            if (!c || c->dead || c->friendly || !c->hittable) continue;
+            if (c->x < -320.0 || c->x > 320.0 || c->y < 40.0 || c->y > ty0 - 10.0) continue;
+            double d = std::hypot(c->x - tx0, c->y - ty0);
+            if (d < bd) { bd = d; best = c.get(); }
+        }
+        int tx = best ? (int)best->x + 320 : (int)tx0 + 320;
+        int ty = best ? (int)best->y : (int)ty0 - 200;
+        float axis = 0.0f;
+        if (input.fingerDown) {
+            axis = (input.touchX - (float)(320.0 + tx0)) / 40.0f;
+            axis = std::max(-1.0f, std::min(1.0f, axis));
+        }
+        board.SetTarget(tx, ty);
+        board.SetDriveOverride(true, axis);
+        board.SetFiring(true);
+    }
+#else
+    board.SetFiring(input.fireCannon || input.touchDown || mOpts.autoFire);
+#endif""")
+
+sub("src/core/GameEngine.cpp", "    (void)dt;\n    const InputState& input = InputManager::GetState();\n    if (input.musicTogglePressed ||", """    (void)dt;
+    const InputState& input = InputManager::GetState();
+#ifdef __ANDROID__
+    if (input.pausePressed) { mState = STATE_PLAYING; return; }
+    if (input.touchPressed) {
+        if (InRect(input.touchX, input.touchY, 140.0f, 170.0f, 360.0f, 52.0f)) { mState = STATE_PLAYING; return; }
+        if (InRect(input.touchX, input.touchY, 140.0f, 236.0f, 360.0f, 52.0f)) { ToggleMusic(); return; }
+        if (InRect(input.touchX, input.touchY, 140.0f, 302.0f, 360.0f, 52.0f)) {
+            mState = STATE_TITLE;
+            AudioSystem::PlayMusic("Music/LoveTheme.ogg");
+            return;
+        }
+    }
+    return;
+#endif
+    if (input.musicTogglePressed ||""")
+
+sub("src/core/GameEngine.cpp", "void GameEngine::RenderPaused() {\n", """void GameEngine::RenderPaused() {
+#ifdef __ANDROID__
+    Renderer::DrawFillRect(0.0f, 0.0f, (float)SCREEN_WIDTH, (float)SCREEN_HEIGHT, { 0.0f, 0.0f, 0.0f, 0.7f });
+    FontRenderer::DrawString("RubberStampLET42", "PAUSED", SCREEN_WIDTH * 0.5f, 100.0f, { 1.0f, 1.0f, 1.0f, 1.0f }, 1.0f, ALIGN_CENTER);
+    const std::string labels[3] = { "RESUME", MusicLabel(), "QUIT TO TITLE" };
+    const float ys[3] = { 170.0f, 236.0f, 302.0f };
+    for (int i = 0; i < 3; ++i) {
+        Renderer::DrawFillRect(140.0f, ys[i], 360.0f, 52.0f, { 0.15f, 0.12f, 0.02f, 0.85f });
+        Renderer::DrawRect(140.0f, ys[i], 360.0f, 52.0f, { 1.0f, 0.8f, 0.2f, 0.95f });
+        FontRenderer::DrawString("RubberStampLET20", labels[i], SCREEN_WIDTH * 0.5f, ys[i] + 9.0f, { 1.0f, 1.0f, 1.0f, 1.0f }, 1.0f, ALIGN_CENTER);
+    }
+    return;
+#endif
+""")
 
 # Susun proyek Android
 for name in ("SDL", "SDL_image", "SDL_mixer"):
