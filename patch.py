@@ -1441,6 +1441,57 @@ sub(G, 'FontRenderer::DrawString("Normal", "KETUK LAYAR UNTUK KEMBALI", 320.0f, 
         FontRenderer::DrawString("Normal", (has && lv >= 1) ? "KETUK DI LUAR TOMBOL UNTUK KEMBALI" : "SELESAIKAN MISI 1 UNTUK MEMBUKA ARMORY",
                                  320.0f, 410.0f, { 0.6f, 0.6f, 0.6f, 1.0f }, 0.6f, ALIGN_CENTER);""")
 
+# ===== v21: power-up dijatuhkan di posisi tank + auto-aim dahulukan bom nuklir =====
+# 1) Helikopter melepas power-up saat berada di atas tank (bukan acak di sekitar tengah).
+sub("src/game/Crafts.cpp", "        if (std::abs((int)(x - dropX)) < 5 && !dropped && !b.App().noWeapons) {\n            b.DropPowerUp(x, y, vx, vy, powerUp);",
+"""#ifdef __ANDROID__
+        const double hwT = std::max(-280.0, std::min(280.0, b.TankX()));
+        const bool hwOver = mirror ? x <= hwT : x >= hwT;
+        if (hwOver && !dropped && !b.TankDead() && !b.App().noWeapons) {
+            b.DropPowerUp(x, y, 0.0, 0.0, powerUp);   // jatuh tegak lurus
+#else
+        if (std::abs((int)(x - dropX)) < 5 && !dropped && !b.App().noWeapons) {
+            b.DropPowerUp(x, y, vx, vy, powerUp);
+#endif""")
+#    Selama jatuh (dan di tanah), power-up bergeser pelan mengikuti tank.
+sub("src/game/Supplies.cpp", "        if (p.x < -320 - w) {\n            p.type = -1;",
+"""#ifdef __ANDROID__
+        if (mRespawn == 0) p.x += std::max(-2.5, std::min(2.5, mTankX - p.x));   // angka 2.5 = kecepatan mengikuti
+#endif
+        if (p.x < -320 - w) {
+            p.type = -1;""")
+# 2) Bom nuklir (FatBoy) jadi sasaran utama auto-aim.
+sub("include/game/Enemies.h", "    bool behind = false;            // +0x55 drawn behind the background planes",
+    "    bool behind = false;            // +0x55 drawn behind the background planes\n    bool nuke = false;              // bom nuklir: diprioritaskan auto-aim")
+sub("src/game/Hazards.cpp", "        hp = 60.0;\n        points = 200;\n        frame = tilted ? 9.0 : 0.0;",
+    "        nuke = true;\n        hp = 60.0;\n        points = 200;\n        frame = tilted ? 9.0 : 0.0;")
+sub("include/game/Board.h", "    void SetFiring(bool on) { mFiring = on; }",
+    "    void SetFiring(bool on) { mFiring = on; }\n    bool NukeTarget(double tx, double ty, double& aimX, double& aimY) const;   // bom nuklir paling rendah")
+sub("src/game/Hazards.cpp", "void DropFatBoy(Board& b, int x, int y, double vx, double vy, bool mirror, bool tilted) {",
+"""bool Board::NukeTarget(double tx, double ty, double& aimX, double& aimY) const {
+    const Hazard* best = nullptr;
+    for (const auto& h : mHazards) {
+        if (!h || !h->nuke || h->dead || !h->active || !h->hittable) continue;
+        if (h->x < -320.0 || h->x > 320.0 || h->y < 0.0) continue;
+        if (!best || h->y > best->y) best = h.get();   // yang paling dekat ke tanah dulu
+    }
+    if (!best) return false;
+    const double t = std::hypot(best->x - tx, best->y - ty) / 5.0;   // 5 = kecepatan peluru meriam
+    aimX = best->x + best->vx * t;
+    aimY = best->y + best->vy * t;
+    return true;
+}
+
+void DropFatBoy(Board& b, int x, int y, double vx, double vy, bool mirror, bool tilted) {""")
+sub(G, "        int ty = best ? (int)std::min(best->y, ty0 - 4.0) : (int)ty0 - 200;   // musuh darat: bidik mendatar\n",
+"""        int ty = best ? (int)std::min(best->y, ty0 - 4.0) : (int)ty0 - 200;   // musuh darat: bidik mendatar
+        double hwNx = 0.0, hwNy = 0.0;
+        if (board.NukeTarget(tx0, ty0, hwNx, hwNy)) {   // ada bom nuklir: tembak itu dulu
+            tx = (int)hwNx + 320;
+            ty = (int)std::min(hwNy, ty0 - 4.0);
+        }
+""")
+
 # Susun proyek Android
 for name in ("SDL", "SDL_image", "SDL_mixer"):
     if name != "SDL": shutil.copytree(name, J/name)
