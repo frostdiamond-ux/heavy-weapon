@@ -170,6 +170,11 @@ sub("src/platform/AudioSystem.cpp", '    std::string resolved = Vfs::Resolve(pla
             std::string alt = std::string(hw) + "/" + playPath;
             if (Vfs::Exists(alt)) resolved = alt;
             else std::cerr << "[AudioSystem] cek juga: " << alt << std::endl;
+            if (!Vfs::Exists(resolved)) {
+                // Musik level (.mo3) tidak punya versi .ogg: pakai LoveTheme.ogg daripada sunyi.
+                std::string lt = std::string(hw) + "/Music/LoveTheme.ogg";
+                if (Vfs::Exists(lt)) resolved = lt;
+            }
         }
     }
 #endif
@@ -414,6 +419,12 @@ sub("src/core/GameEngine.cpp", "void GameEngine::RenderPaused() {\n", """void Ga
     return;
 #endif
 """)
+
+
+# ===== v12: Vfs::Exists membuang "/" di depan jalur, jadi jalur absolut (/sdcard/...) dianggap tidak ada.
+# Akibatnya musik dan efek suara tidak pernah dimuat. Perbaiki di sumbernya + volume musik maksimum.
+sub("src/platform/Vfs.cpp", "bool Vfs::Exists(const std::string& relativePath) {\n    bool found;", "bool Vfs::Exists(const std::string& relativePath) {\n    if (!relativePath.empty() && relativePath[0] == '/' && access(relativePath.c_str(), F_OK) == 0) return true;\n    bool found;")
+sub("src/platform/AudioSystem.cpp", "int AudioSystem::sMusicVolume = 100;", "int AudioSystem::sMusicVolume = 128;")
 
 # Susun proyek Android
 for name in ("SDL", "SDL_image", "SDL_mixer"):
