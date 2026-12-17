@@ -268,7 +268,7 @@ sub(g, "    Renderer::BeginFrame();\n\n    switch (mState) {", "    Renderer::Be
 sub(g, "void GameEngine::RenderPlaying() {\n    if (mBoard) mBoard->Draw();\n}", """void GameEngine::RenderPlaying() {
     if (mBoard) mBoard->Draw();
 #ifdef __ANDROID__
-    if (mState == STATE_PLAYING || mState == STATE_PAUSED) {
+    if (mState == STATE_PLAYING) {
         gTouchButtonsOn = true;
         DrawTouchButtons();
     }
@@ -407,9 +407,9 @@ sub("src/core/GameEngine.cpp", "    (void)dt;\n    const InputState& input = Inp
 
 sub("src/core/GameEngine.cpp", "void GameEngine::RenderPaused() {\n", """void GameEngine::RenderPaused() {
 #ifdef __ANDROID__
-    Renderer::DrawFillRect(0.0f, 0.0f, (float)SCREEN_WIDTH, (float)SCREEN_HEIGHT, { 0.0f, 0.0f, 0.0f, 0.95f });
-    FontRenderer::DrawString("RubberStampLET42", "PAUSED", SCREEN_WIDTH * 0.5f, 100.0f, { 1.0f, 1.0f, 1.0f, 1.0f }, 1.0f, ALIGN_CENTER);
-    const std::string labels[3] = { "RESUME", MusicLabel(), "QUIT TO TITLE" };
+    Renderer::DrawFillRect(0.0f, 0.0f, (float)SCREEN_WIDTH, (float)SCREEN_HEIGHT, { 0.0f, 0.0f, 0.0f, 1.0f });
+    FontRenderer::DrawString("RubberStampLET42", "JEDA", SCREEN_WIDTH * 0.5f, 100.0f, { 1.0f, 1.0f, 1.0f, 1.0f }, 1.0f, ALIGN_CENTER);
+    const std::string labels[3] = { "LANJUT", MusicLabel(), "KE MENU UTAMA" };
     const float ys[3] = { 170.0f, 236.0f, 302.0f };
     for (int i = 0; i < 3; ++i) {
         Renderer::DrawFillRect(140.0f, ys[i], 360.0f, 52.0f, { 0.15f, 0.12f, 0.02f, 0.85f });
@@ -425,6 +425,234 @@ sub("src/core/GameEngine.cpp", "void GameEngine::RenderPaused() {\n", """void Ga
 # Akibatnya musik dan efek suara tidak pernah dimuat. Perbaiki di sumbernya + volume musik maksimum.
 sub("src/platform/Vfs.cpp", "bool Vfs::Exists(const std::string& relativePath) {\n    bool found;", "bool Vfs::Exists(const std::string& relativePath) {\n    if (!relativePath.empty() && relativePath[0] == '/' && access(relativePath.c_str(), F_OK) == 0) return true;\n    bool found;")
 sub("src/platform/AudioSystem.cpp", "int AudioSystem::sMusicVolume = 100;", "int AudioSystem::sMusicVolume = 128;")
+
+
+# ===== v13: deteksi jari di Android lebih tahan banting + log sentuhan =====
+f = "src/platform/InputManager.cpp"
+sub(f, '#include "TouchButtons.h"', '#include "TouchButtons.h"\n#include <cstdio>')
+sub(f, "        SDL_TouchID front = FrontTouchDevice(found);\n        if (found && SDL_GetNumTouchFingers(front) == 0) sNumFingers = 0;",
+"""#ifdef __ANDROID__
+        // Jumlahkan jari dari SEMUA perangkat sentuh (HP bisa punya beberapa), bukan satu saja.
+        (void)found;
+        int hwTotal = 0;
+        for (int ti = 0; ti < SDL_GetNumTouchDevices(); ++ti) hwTotal += SDL_GetNumTouchFingers(SDL_GetTouchDevice(ti));
+        if (hwTotal == 0) sNumFingers = 0;
+#else
+        SDL_TouchID front = FrontTouchDevice(found);
+        if (found && SDL_GetNumTouchFingers(front) == 0) sNumFingers = 0;
+#endif""")
+sub(f, "            if (!IsFrontTouch(event.tfinger.touchId)) continue;\n            sLastFingerEventMs = SDL_GetTicks();\n            // Finger coordinates",
+"""#ifdef __ANDROID__
+            if (event.type == SDL_FINGERDOWN) {
+                static int hwLog = 0;
+                if (hwLog++ < 15) fprintf(stderr, "[touch] down finger=%lld touch=%lld type=%d front=%d x=%.2f y=%.2f\\n",
+                    (long long)event.tfinger.fingerId, (long long)event.tfinger.touchId,
+                    (int)SDL_GetTouchDeviceType(event.tfinger.touchId), (int)IsFrontTouch(event.tfinger.touchId),
+                    event.tfinger.x, event.tfinger.y);
+            }
+#endif
+            if (!IsFrontTouch(event.tfinger.touchId)) continue;
+            sLastFingerEventMs = SDL_GetTicks();
+            // Finger coordinates""")
+sub("src/core/GameEngine.cpp", "        board.SetTarget(tx, ty);\n        board.SetDriveOverride(true, axis);\n        board.SetFiring(true);",
+"""        {
+            static int hwTick = 0;
+            if (input.touchDown && (++hwTick % 100) == 0)
+                fprintf(stderr, "[gerak] finger=%d touchX=%.1f tank=%.1f axis=%.2f\\n", (int)input.fingerDown, input.touchX, 320.0 + tx0, axis);
+        }
+        board.SetTarget(tx, ty);
+        board.SetDriveOverride(true, axis);
+        board.SetFiring(true);""")
+
+
+# ===== v14: teks Indonesia, kredit, pause bersih, animasi peta misi =====
+G = "src/core/GameEngine.cpp"
+
+# Teks umum
+sub(G, 'IsMusicEnabled() ? "MUSIC: ON" : "MUSIC: OFF"', 'IsMusicEnabled() ? "MUSIK: HIDUP" : "MUSIK: MATI"')
+sub(G, 'const std::string rows[2] = { MusicLabel(), "BACK" };', 'const std::string rows[3] = { MusicLabel(), gManualAim ? "KONTROL: MANUAL" : "KONTROL: OTOMATIS", "KEMBALI" };')
+sub(G, 'const char* hint = "ENTER/CLICK: CHANGE    ESC: BACK";', 'const char* hint = "KETUK: UBAH    TOMBOL BACK: KEMBALI";')
+sub(G, '"SURVIVAL OVER"', '"BERTAHAN SELESAI"')
+sub(G, '"TIME SURVIVED: %d:%02d"', '"WAKTU BERTAHAN: %d:%02d"')
+sub(G, '"NEW BEST TIME!"', '"REKOR BARU!"')
+sub(G, '"BEST: %d:%02d"', '"TERBAIK: %d:%02d"')
+sub(G, '"MISSION FAILED"', '"MISI GAGAL"')
+sub(G, '"FINAL SCORE: "', '"SKOR AKHIR: "')
+sub(G, '"PRESS CROSS TO RETURN TO HEADQUARTERS"', '"KETUK UNTUK KEMBALI KE MARKAS"')
+
+# Layar KONTROL: kontrol Android dalam bahasa Indonesia + kredit port
+sub(G, "void GameEngine::RenderHelp() {\n", r"""void GameEngine::RenderHelp() {
+#ifdef __ANDROID__
+    {
+    DrawMenuPanelBackdrop("KONTROL");
+    struct HRow { const char* keys; const char* what; };
+    static const HRow kTouch[] = {
+        { "MODE OTOMATIS",  "GESER: GERAK, AUTO TEMBAK" },
+        { "MODE MANUAL",    "TAHAN: GERAK + TEMBAK" },
+        { "TOMBOL NUKE",    "LEDAKKAN NUKE" },
+        { "KETUK 2 JARI",   "NUKE CEPAT" },
+        { "TOMBOL II/BACK", "JEDA PERMAINAN" },
+    };
+    static const HRow kPadId[] = {
+        { "STIK KIRI/D-PAD", "GERAK" },
+        { "STIK KANAN",      "BIDIK (DORONG = TEMBAK)" },
+        { "A / R",           "TEMBAK" },
+        { "Y / L",           "NUKE" },
+        { "START",           "JEDA" },
+        { "SELECT",          "MUSIK HIDUP / MATI" },
+    };
+    const float lineH = 20.0f, colKeys = 40.0f, colWhat = 270.0f;
+    float y = 88.0f;
+    auto section = [&](const char* name) {
+        FontRenderer::DrawString("Normal", name, colKeys, y, { 1.0f, 0.85f, 0.2f, 1.0f });
+        y += lineH;
+    };
+    auto row = [&](const HRow& r) {
+        FontRenderer::DrawString("Normal", r.keys, colKeys + 10.0f, y, { 0.3f, 1.0f, 0.3f, 1.0f });
+        FontRenderer::DrawString("Normal", r.what, colWhat, y, Color4f::White());
+        y += lineH;
+    };
+    section("LAYAR SENTUH (MODE: MENU OPSI)");
+    for (const HRow& r : kTouch) row(r);
+    y += 6.0f;
+    section("GAMEPAD (OPSIONAL)");
+    for (const HRow& r : kPadId) row(r);
+    Renderer::DrawFillRect(60.0f, 386.0f, 520.0f, 1.0f, { 1.0f, 0.85f, 0.2f, 0.5f });
+    FontRenderer::DrawString("Normal", "Port Android By : Fiq Studio", SCREEN_WIDTH * 0.5f, 392.0f, { 1.0f, 0.85f, 0.2f, 1.0f }, 1.0f, ALIGN_CENTER);
+    FontRenderer::DrawString("Normal", "IG : @fiqq_god", SCREEN_WIDTH * 0.5f, 414.0f, { 0.3f, 1.0f, 0.3f, 1.0f }, 1.0f, ALIGN_CENTER);
+    FontRenderer::DrawString("Normal", "KETUK LAYAR UNTUK KEMBALI", SCREEN_WIDTH * 0.5f, 450.0f, { 0.6f, 0.6f, 0.6f, 1.0f }, 1.0f, ALIGN_CENTER);
+    return;
+    }
+#endif
+""")
+
+# Layar peta misi: wilayah berdenyut, bingkai maprect dan titik mappointer beranimasi,
+# misi yang sudah selesai berwarna hijau, teks briefing rapi (baris baru dihormati).
+sub(G, "void GameEngine::RenderMissionSelect() {\n", r"""void GameEngine::RenderMissionSelect() {
+#ifdef __ANDROID__
+    {
+    // x, y pojok kiri atas gambar wilayah (missionN.png), lalu titik tengah di dalam wilayah.
+    static const int kTerr[10][4] = {
+        {  13,  20, 131,  75 }, {   7, 207,  80, 280 }, { 121, 143, 189, 209 }, { 114, 234, 203, 336 },
+        { 254, 113, 329, 164 }, { 246,  34, 390,  87 }, { 439,  75, 516, 154 }, { 306, 192, 403, 280 },
+        { 396, 248, 532, 328 }, { 251, 349, 301, 418 },
+    };
+    const float tSec = (float)SDL_GetTicks() * 0.001f;
+    const float pulse = 0.5f + 0.5f * std::sin(tSec * 4.0f);
+    Renderer::DrawTexture(TextureManager::Get("map"), 0.0f, 0.0f);
+
+    const int cur = std::min(std::max(mCurrentLevelIndex, 0), 9);
+    for (int i = 0; i < 10; ++i) {
+        Texture* t = TextureManager::Get("mission" + std::to_string(i + 1));
+        if (!t) continue;
+        if (i < cur) {
+            Renderer::SetColor({ 0.1f, 0.9f, 0.2f, 0.22f });          // sudah selesai
+            Renderer::DrawTexture(t, (float)kTerr[i][0], (float)kTerr[i][1]);
+        } else if (i == cur) {
+            Renderer::SetColor({ 1.0f, 0.15f, 0.1f, 0.25f + 0.40f * pulse });   // misi sekarang berdenyut
+            Renderer::DrawTexture(t, (float)kTerr[i][0], (float)kTerr[i][1]);
+        }
+    }
+    Renderer::SetColor(Color4f::White());
+    {
+        const float cx = (float)kTerr[cur][2], cy = (float)kTerr[cur][3];
+        if (Texture* rect = TextureManager::Get("maprect")) {
+            int frame = (int)(tSec * 8.0f) % 4;                        // 4 frame, 8 fps
+            Renderer::DrawCel(rect, frame, 0, cx, cy, true);
+        }
+        if (Texture* dot = TextureManager::Get("mappointer")) {
+            Renderer::SetColor({ 1.0f, 1.0f, 1.0f, 0.4f + 0.6f * pulse });
+            Renderer::DrawCel(dot, 0, 0, cx, cy, true);
+            Renderer::SetColor(Color4f::White());
+        }
+    }
+
+    const float panelX = 40.0f, panelW = 560.0f, panelH = 156.0f;
+    const float panelY = (kTerr[cur][3] > 250) ? 12.0f : 312.0f;     // panel pindah ke atas kalau wilayah ada di bawah
+    Renderer::DrawFillRect(panelX, panelY, panelW, panelH, { 0.0f, 0.0f, 0.0f, 0.78f });
+    Renderer::DrawRect(panelX, panelY, panelW, panelH, { 0.85f, 0.85f, 0.85f, 0.9f });
+    if (mCurrentLevelIndex < (int)mLevels.size()) {
+        const LevelDef& level = mLevels[mCurrentLevelIndex];
+        std::string title = "MISI " + std::to_string(mCurrentLevelIndex + 1) + ": " + level.name;
+        FontRenderer::DrawString("RubberStampLET20", title, panelX + 14.0f, panelY + 8.0f, { 1.0f, 0.85f, 0.2f, 1.0f });
+        if (!level.intelList.empty()) {
+            const float sc = 0.8f;
+            const float maxW = panelW - 28.0f;
+            const float lineH = FontRenderer::GetStringHeight("Normal", sc) + 1.0f;
+            float lineY = panelY + 40.0f;
+            std::istringstream paras(level.intelList[0].text);
+            std::string para;
+            while (std::getline(paras, para)) {
+                if (!para.empty() && para.back() == '\r') para.pop_back();
+                if (para.empty()) { lineY += 6.0f; continue; }
+                std::istringstream words(para);
+                std::string word, line;
+                while (words >> word) {
+                    std::string cand = line.empty() ? word : line + " " + word;
+                    if (!line.empty() && FontRenderer::GetStringWidth("Normal", cand, sc) > maxW) {
+                        if (lineY < panelY + panelH - 26.0f)
+                            FontRenderer::DrawString("Normal", line, panelX + 14.0f, lineY, Color4f::White(), sc);
+                        lineY += lineH;
+                        line = word;
+                    } else {
+                        line = cand;
+                    }
+                }
+                if (!line.empty() && lineY < panelY + panelH - 26.0f)
+                    FontRenderer::DrawString("Normal", line, panelX + 14.0f, lineY, Color4f::White(), sc);
+                lineY += lineH;
+            }
+        }
+    }
+    FontRenderer::DrawString("Normal", "KETUK LAYAR UNTUK MULAI", SCREEN_WIDTH * 0.5f, panelY + panelH - 24.0f,
+                             { 0.6f, 1.0f, 0.6f, 0.6f + 0.4f * pulse }, 1.0f, ALIGN_CENTER);
+    return;
+    }
+#endif
+""")
+
+
+
+# ===== v14b: dua mode kontrol (otomatis / manual) di menu Opsi, disimpan di settings.ini =====
+sub("include/TouchButtons.h", "inline bool gTouchButtonsOn = false;", "inline bool gTouchButtonsOn = false;\ninline bool gManualAim = false;   // false = tembak otomatis, true = tahan layar untuk gerak + tembak")
+sub(G, '            if (sscanf(line, " music = %d", &v) == 1) on = (v != 0);', r"""            if (sscanf(line, " music = %d", &v) == 1) on = (v != 0);
+#ifdef __ANDROID__
+            if (sscanf(line, " manual = %d", &v) == 1) gManualAim = (v != 0);
+#endif""")
+sub(G, r'        fprintf(f, "music=%d\nsurvival_best=%d\n", music ? 1 : 0, bestSurvival);', r"""        fprintf(f, "music=%d\nsurvival_best=%d\n", music ? 1 : 0, bestSurvival);
+#ifdef __ANDROID__
+        fprintf(f, "manual=%d\n", gManualAim ? 1 : 0);
+#endif""")
+sub(G, "static const float kOptRowY[2] = { 160.0f, 220.0f };", "static const float kOptRowY[3] = { 140.0f, 200.0f, 260.0f };")
+sub(G, "    const int kRows = 2;", "    const int kRows = 3;")
+sub(G, "        if (mOptionsSelection == 0) {\n            ToggleMusic();\n        } else {", r"""        if (mOptionsSelection == 0) {
+            ToggleMusic();
+        } else if (mOptionsSelection == 1) {
+            gManualAim = !gManualAim;
+            SaveSettings(AudioSystem::IsMusicEnabled(), mBestSurvival);
+            AudioSystem::PlaySound("buttondown", 0.5f);
+        } else {""")
+sub(G, "    for (int i = 0; i < 2; ++i) {\n        bool sel = (mOptionsSelection == i);", "    for (int i = 0; i < 3; ++i) {\n        bool sel = (mOptionsSelection == i);")
+# kontrol manual: tahan layar -> tank jalan ke arah jari dan menembak ke posisi jari
+sub(G, "        board.SetTarget(tx, ty);\n        board.SetDriveOverride(true, axis);\n        board.SetFiring(true);\n    }\n#else", r"""        if (gManualAim) {
+            const bool held = input.fingerDown;
+            if (held) {
+                tx = (int)std::max(0.0f, std::min(639.0f, input.touchX));
+                ty = (int)std::min(input.touchY, (float)(ty0 - 10.0));
+            } else {
+                tx = (int)tx0 + 320;
+                ty = (int)ty0 - 200;
+            }
+            board.SetTarget(tx, ty);
+            board.SetDriveOverride(true, axis);
+            board.SetFiring(held);
+        } else {
+            board.SetTarget(tx, ty);
+            board.SetDriveOverride(true, axis);
+            board.SetFiring(true);
+        }
+    }
+#else""")
 
 # Susun proyek Android
 for name in ("SDL", "SDL_image", "SDL_mixer"):
