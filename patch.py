@@ -31,6 +31,7 @@ sub("src/main.cpp", "int main(int argc, char* argv[]) {", r"""#ifdef __ANDROID__
 #include <strings.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 // Folder data valid = punya subfolder "data" dan "Images" (huruf besar/kecil bebas).
 static bool HWHasData(const char* dir) {
     DIR* d = opendir(dir);
@@ -101,7 +102,11 @@ sub("src/main.cpp", "    SDL_GL_SetSwapInterval(1); // VSync enabled", """    SD
         SDL_GL_GetDrawableSize(window, &dw, &dh);
         std::cerr << "GL_VERSION=" << (const char*)glGetString(GL_VERSION)
                   << " GL_RENDERER=" << (const char*)glGetString(GL_RENDERER)
-                  << " layar=" << dw << "x" << dh << std::endl;
+                  << " layar=" << dw << "x" << dh;
+        GLint maxTex = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
+        const char* ext = (const char*)glGetString(GL_EXTENSIONS);
+        std::cerr << " maxTex=" << maxTex << " npot=" << ((ext && strstr(ext, "npot")) ? 1 : 0) << std::endl;
     }
 #endif""")
 # Beri pesan di layar kalau engine gagal start
@@ -116,6 +121,11 @@ sub(f, "            Renderer::DisplayToLogical(event.tfinger.x * DISPLAY_WIDTH, 
 """            int tw = DISPLAY_WIDTH, th = DISPLAY_HEIGHT;
 #ifdef __ANDROID__
             SDL_GL_GetDrawableSize(SDL_GL_GetCurrentWindow(), &tw, &th);
+            {
+                float hwx = 0.0f, hwy = 0.0f;
+                Renderer::DisplayToLogical(event.tfinger.x * tw, event.tfinger.y * th, hwx, hwy);
+                if (HWTouchButton(event, hwx, hwy)) continue;
+            }
 #endif
             Renderer::DisplayToLogical(event.tfinger.x * tw, event.tfinger.y * th,""")
 # Ketuk jari kedua = nuke
@@ -126,6 +136,208 @@ sub(f, "                sState.touchPressed = true;\n            }", """        
             }""")
 sub(f, "keys[SDL_SCANCODE_BACKSPACE];", "keys[SDL_SCANCODE_BACKSPACE] || keys[SDL_SCANCODE_AC_BACK];")
 sub(f, "keys[SDL_SCANCODE_P];", "keys[SDL_SCANCODE_P] || keys[SDL_SCANCODE_AC_BACK];")
+
+# ===== Layar penuh (stretch), kecuali ada file keep43.txt di folder HeavyWeapon =====
+sub("src/main.cpp", "    if (!ParseArgs(argc, argv, opts, windowScale)) {\n        return 1;\n    }\n",
+"""    if (!ParseArgs(argc, argv, opts, windowScale)) {
+        return 1;
+    }
+#ifdef __ANDROID__
+    opts.stretch = access("keep43.txt", F_OK) != 0;
+#endif
+""")
+
+# ===== Musik level: file .mo3 tidak bisa diputar, pakai versi .ogg di folder yang sama =====
+sub("src/platform/AudioSystem.cpp", 'if (ext == ".mo3") {', 'if (ext == ".mo3" && !Vfs::Exists(path.substr(0, path.size() - 4) + ".ogg")) {')
+sub("src/platform/AudioSystem.cpp", '    std::string resolved = Vfs::Resolve(path);\n    if (!Vfs::Exists(resolved)) {\n        std::cerr << "[AudioSystem] Music not found',
+'''    std::string playPath = path;
+    if (playPath.size() >= 4) {
+        std::string e = playPath.substr(playPath.size() - 4);
+        for (char& c : e) c = (char)std::tolower((unsigned char)c);
+        if (e == ".mo3") playPath = playPath.substr(0, playPath.size() - 4) + ".ogg";
+    }
+    std::string resolved = Vfs::Resolve(playPath);
+    if (!Vfs::Exists(resolved)) {
+        std::cerr << "[AudioSystem] Music not found''')
+
+# ===== Tombol layar: NUKE, LASER, PAUSE =====
+(R/"include/TouchButtons.h").write_text(r"""#pragma once
+#include "Renderer.h"
+#include "FontRenderer.h"
+
+namespace HeavyWeapon {
+
+struct TouchBtn { float x, y, w, h; const char* label; };
+
+// Koordinat logis 640x480.
+inline const TouchBtn* TouchBtns(int& n) {
+    static const TouchBtn b[] = {
+        { 584.0f, 296.0f, 50.0f, 50.0f, "NUKE" },
+        { 584.0f, 354.0f, 50.0f, 50.0f, "LASER" },
+        { 592.0f,  36.0f, 42.0f, 28.0f, "II" },
+    };
+    n = 3;
+    return b;
+}
+
+inline bool gTouchButtonsOn = false;
+
+inline int TouchBtnAt(float x, float y) {
+    int n = 0;
+    const TouchBtn* b = TouchBtns(n);
+    for (int i = 0; i < n; ++i) {
+        if (x >= b[i].x - 6 && x <= b[i].x + b[i].w + 6 && y >= b[i].y - 6 && y <= b[i].y + b[i].h + 6) return i;
+    }
+    return -1;
+}
+
+inline void DrawTouchButtons() {
+    int n = 0;
+    const TouchBtn* b = TouchBtns(n);
+    for (int i = 0; i < n; ++i) {
+        Renderer::DrawFillRect(b[i].x, b[i].y, b[i].w, b[i].h, { 0.0f, 0.0f, 0.0f, 0.45f });
+        Renderer::DrawRect(b[i].x, b[i].y, b[i].w, b[i].h, { 1.0f, 1.0f, 1.0f, 0.85f });
+        FontRenderer::DrawString("Normal", b[i].label, b[i].x + b[i].w * 0.5f, b[i].y + b[i].h * 0.5f - 8.0f,
+                                 { 1.0f, 1.0f, 1.0f, 0.95f }, 1.0f, ALIGN_CENTER);
+    }
+    Renderer::SetColor(Color4f::White());
+}
+
+} // namespace HeavyWeapon
+""")
+
+f = "src/platform/InputManager.cpp"
+sub(f, '#include "InputManager.h"', '#include "InputManager.h"\n#include "TouchButtons.h"')
+sub(f, "void InputManager::Update() {", r"""static bool sHWNukePulse = false, sHWLaserPulse = false, sHWPausePulse = false;
+#ifdef __ANDROID__
+static SDL_FingerID sHWBtnFingers[4];
+static int sHWNumBtn = 0;
+// true = jari ini milik tombol layar dan tidak boleh dipakai untuk mengarahkan tank.
+static bool HWTouchButton(const SDL_Event& e, float x, float y) {
+    for (int i = 0; i < sHWNumBtn; ++i)
+        if (sHWBtnFingers[i] == e.tfinger.fingerId) return true;
+    if (e.type != SDL_FINGERDOWN || !gTouchButtonsOn || sHWNumBtn >= 4) return false;
+    int b = TouchBtnAt(x, y);
+    if (b < 0) return false;
+    sHWBtnFingers[sHWNumBtn++] = e.tfinger.fingerId;
+    if (b == 0) sHWNukePulse = true;
+    else if (b == 1) sHWLaserPulse = true;
+    else sHWPausePulse = true;
+    return true;
+}
+static bool HWButtonFingerUp(SDL_FingerID id) {
+    for (int i = 0; i < sHWNumBtn; ++i) {
+        if (sHWBtnFingers[i] == id) { sHWBtnFingers[i] = sHWBtnFingers[--sHWNumBtn]; return true; }
+    }
+    return false;
+}
+#endif
+void InputManager::Update() {""")
+sub(f, "        } else if (event.type == SDL_FINGERUP) {\n            if (!IsFrontTouch(event.tfinger.touchId)) continue;",
+"""        } else if (event.type == SDL_FINGERUP) {
+#ifdef __ANDROID__
+            if (HWButtonFingerUp(event.tfinger.fingerId)) continue;
+#endif
+            if (!IsFrontTouch(event.tfinger.touchId)) continue;""")
+sub(f, "keys[SDL_SCANCODE_X] || keys[SDL_SCANCODE_N] || sMouseRightPulse;", "keys[SDL_SCANCODE_X] || keys[SDL_SCANCODE_N] || sMouseRightPulse || sHWNukePulse;")
+sub(f, "keys[SDL_SCANCODE_C] || keys[SDL_SCANCODE_M];", "keys[SDL_SCANCODE_C] || keys[SDL_SCANCODE_M] || sHWLaserPulse;")
+sub(f, "keys[SDL_SCANCODE_P] || keys[SDL_SCANCODE_AC_BACK];", "keys[SDL_SCANCODE_P] || keys[SDL_SCANCODE_AC_BACK] || sHWPausePulse;")
+sub(f, "    sMouseRightPulse = false;\n\n    // A gamepad", "    sMouseRightPulse = false;\n    sHWNukePulse = sHWLaserPulse = sHWPausePulse = false;\n\n    // A gamepad")
+
+g = "src/core/GameEngine.cpp"
+sub(g, '#include "InputManager.h"', '#include "InputManager.h"\n#include "TouchButtons.h"')
+sub(g, "    Renderer::BeginFrame();\n\n    switch (mState) {", "    Renderer::BeginFrame();\n    gTouchButtonsOn = false;\n\n    switch (mState) {")
+sub(g, "void GameEngine::RenderPlaying() {\n    if (mBoard) mBoard->Draw();\n}", """void GameEngine::RenderPlaying() {
+    if (mBoard) mBoard->Draw();
+#ifdef __ANDROID__
+    if (mState == STATE_PLAYING || mState == STATE_PAUSED) {
+        gTouchButtonsOn = true;
+        DrawTouchButtons();
+    }
+#endif
+}""")
+
+# ===== Tekstur lebar (>1024 px): simpan bertumpuk ke bawah supaya koordinat UV tetap kecil =====
+sub("include/TextureManager.h", "    bool hasAlpha = false;", "    bool hasAlpha = false;\n    int atlasChunk = 0, atlasRows = 1, atlasW = 0, atlasH = 0;   // lembar lebar disimpan bertumpuk")
+t = "src/render/TextureManager.cpp"
+sub(t, "    // Apply alpha mask if present\n", "    bool maskOk = false;\n    // Apply alpha mask if present\n")
+sub(t, "                SDL_FreeSurface(maskRgba);\n                tex.hasAlpha = true;", "                SDL_FreeSurface(maskRgba);\n                tex.hasAlpha = true;\n                maskOk = true;")
+sub(t, "    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex.width, tex.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgbaSurface->pixels);", r"""#if defined(__ANDROID__) || defined(HW_ATLAS)
+    if (tex.width > 1024) {
+        const int chunk = 1000, rowW = chunk + 2;   // 1 piksel tepi di kiri dan kanan agar filter mulus
+        const int rowsN = (tex.width + chunk - 1) / chunk;
+        const int pitch = rgbaSurface->pitch / 4;
+        const uint32_t* srcPx = static_cast<const uint32_t*>(rgbaSurface->pixels);
+        std::vector<uint32_t> atlas((size_t)rowW * tex.height * rowsN);
+        for (int r = 0; r < rowsN; ++r)
+            for (int y = 0; y < tex.height; ++y)
+                for (int x = 0; x < rowW; ++x) {
+                    int sx = r * chunk - 1 + x;
+                    if (sx < 0) sx = 0;
+                    if (sx >= tex.width) sx = tex.width - 1;
+                    atlas[((size_t)r * tex.height + y) * rowW + x] = srcPx[(size_t)y * pitch + sx];
+                }
+        tex.atlasChunk = chunk; tex.atlasRows = rowsN; tex.atlasW = rowW; tex.atlasH = tex.height * rowsN;
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, rowW, tex.atlasH, 0, GL_RGBA, GL_UNSIGNED_BYTE, atlas.data());
+        std::cerr << "[tex] lebar " << colorPath << " " << tex.width << "x" << tex.height
+                  << " mask=" << (maskOk ? 1 : 0) << " glError=" << glGetError() << std::endl;
+    } else
+#endif
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex.width, tex.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgbaSurface->pixels);""")
+r_ = "src/render/Renderer.cpp"
+sub(r_, "void Renderer::DrawTexture(const Texture* tex, const Rect& dst, const Rect& src) {", r"""#if defined(__ANDROID__) || defined(HW_ATLAS)
+static void DrawQuadUV(float x, float y, float w, float h, float u0, float v0, float u1, float v1) {
+    GLfloat vertices[] = { x, y, x + w, y, x, y + h, x + w, y + h };
+    GLfloat texCoords[] = { u0, v0, u1, v0, u0, v1, u1, v1 };
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    glVertexPointer(2, GL_FLOAT, 0, vertices);
+    glTexCoordPointer(2, GL_FLOAT, 0, texCoords);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableClientState(GL_VERTEX_ARRAY);
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+}
+// Menggambar bagian dari lembar lebar yang disimpan bertumpuk (lihat TextureManager).
+static void DrawAtlasTexture(const Texture* tex, const Rect& dst, const Rect& src) {
+    const bool mirror = src.w < 0.0f;
+    const float xa = mirror ? src.x + src.w : src.x;
+    const float xb = mirror ? src.x : src.x + src.w;
+    const float span = xb - xa;
+    if (span <= 0.0f) return;
+    const int chunk = tex->atlasChunk;
+    const float aw = (float)tex->atlasW, ah = (float)tex->atlasH;
+    float a = xa;
+    while (a < xb) {
+        int r = (int)std::floor(a / (float)chunk);
+        if (r < 0) r = 0;
+        if (r >= tex->atlasRows) r = tex->atlasRows - 1;
+        float rowEnd = (r == tex->atlasRows - 1) ? xb : (float)(r + 1) * chunk;
+        float b = std::min(xb, rowEnd);
+        if (b <= a) break;
+        float ua = (a - (float)r * chunk + 1.0f) / aw;
+        float ub = (b - (float)r * chunk + 1.0f) / aw;
+        float v0 = ((float)r * tex->height + src.y) / ah;
+        float v1 = ((float)r * tex->height + src.y + src.h) / ah;
+        if (!mirror) {
+            float f0 = (a - xa) / span, f1 = (b - xa) / span;
+            DrawQuadUV(dst.x + f0 * dst.w, dst.y, (f1 - f0) * dst.w, dst.h, ua, v0, ub, v1);
+        } else {
+            float g0 = (xb - b) / span, g1 = (xb - a) / span;
+            DrawQuadUV(dst.x + g0 * dst.w, dst.y, (g1 - g0) * dst.w, dst.h, ub, v0, ua, v1);
+        }
+        a = b;
+    }
+}
+#endif
+
+void Renderer::DrawTexture(const Texture* tex, const Rect& dst, const Rect& src) {""")
+sub(r_, "    glBindTexture(GL_TEXTURE_2D, tex->id);\n\n    float u0 = src.x / (float)tex->width;", """    glBindTexture(GL_TEXTURE_2D, tex->id);
+#if defined(__ANDROID__) || defined(HW_ATLAS)
+    if (tex->atlasChunk > 0) { DrawAtlasTexture(tex, dst, src); return; }
+#endif
+
+    float u0 = src.x / (float)tex->width;""")
+
 
 # Susun proyek Android
 for name in ("SDL", "SDL_image", "SDL_mixer"):
