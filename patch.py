@@ -191,3 +191,7 @@ m = A/"app/src/main/AndroidManifest.xml"
 sub(m, 'android:name="SDLActivity"', 'android:name="HWActivity"')
 sub(m, "<application", '<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n    <application')
 sub(A/"app/src/main/res/values/strings.xml", ">Game<", ">Heavy Weapon<")
+
+# Ikon aplikasi: pakai icon.png (di akar repo) untuk semua ukuran
+for d in glob.glob(str(A/"app/src/main/res/mipmap-*")):
+    shutil.copy("icon.png", pathlib.Path(d)/"ic_launcher.png")
