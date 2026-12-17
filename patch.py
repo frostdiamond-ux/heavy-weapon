@@ -914,6 +914,29 @@ sub("src/platform/AudioSystem.cpp", "    Mix_Chunk* chunk = exists ? Mix_LoadWAV
 """)
 
 
+# ===== v16: SFX tidak terdengar -> cari file suara lewat jalur ABSOLUT /sdcard/HeavyWeapon/Sounds (seperti musik di v8) =====
+# Di Android, jalur relatif ("Sounds/xxx.ogg") dibaca SDL dari aset APK, bukan dari penyimpanan, jadi semua SFX dianggap hilang.
+sub("src/platform/AudioSystem.cpp", '    if (!exists) std::cerr << "[sfx] tidak ditemukan: " << path << std::endl;\n', r"""    if (!exists) {
+        if (const char* hw = getenv("HW_DIR")) {
+            std::string base = name;
+            if (base.rfind("Sounds/", 0) == 0) base = base.substr(7);
+            std::string stem = base;
+            if (stem.find('.') == std::string::npos) stem += ".ogg";
+            std::string cands[4] = {
+                std::string(hw) + "/Sounds/" + stem,
+                std::string(hw) + "/sounds/" + stem,
+                std::string(hw) + "/Sounds/" + (char)((stem[0] >= 'a' && stem[0] <= 'z') ? stem[0] - 32 : stem[0]) + stem.substr(1),
+                std::string(hw) + "/" + path
+            };
+            for (const std::string& c : cands) {
+                SDL_RWops* rw = SDL_RWFromFile(c.c_str(), "rb");
+                if (rw) { SDL_RWclose(rw); resolved = c; exists = true; break; }
+            }
+        }
+    }
+    if (!exists) std::cerr << "[sfx] tidak ditemukan: " << path << std::endl;
+""")
+
 # Susun proyek Android
 for name in ("SDL", "SDL_image", "SDL_mixer"):
     if name != "SDL": shutil.copytree(name, J/name)
