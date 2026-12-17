@@ -1148,31 +1148,42 @@ r"""#ifdef __ANDROID__
 # Alat gambar bersama untuk OPSI, JEDA, dan HEROES
 sub(G, "#define HW_SAVE_AT(lv)", r"""static bool gHWHeroes = false;      // layar HEROES terbuka
 static uint32_t gHWSavedAt = 0;     // waktu tombol SIMPAN ditekan
-static void HWPanel(const char* title, float y, float h) {
-    Renderer::DrawFillRect(0.0f, 0.0f, 640.0f, 480.0f, { 0.0f, 0.0f, 0.0f, 1.0f });
-    if (Texture* bg = TextureManager::Get("mainmenu")) {
-        Renderer::SetColor({ 0.28f, 0.28f, 0.34f, 1.0f });
-        Renderer::DrawTexture(bg, Rect{ 0.0f, 0.0f, 640.0f, 480.0f }, Rect{ 0.0f, 0.0f, (float)bg->width, (float)bg->height });
-        Renderer::SetColor(Color4f::White());
+// Semua teks menu memakai font "Normal" yang jaraknya rapat; y = titik tengah vertikal.
+static void HWText(const std::string& t, float x, float cy, float sc, const Color4f& col, bool center) {
+    const float y = cy - FontRenderer::GetStringHeight("Normal", sc) * 0.5f;
+    if (center) FontRenderer::DrawString("Normal", t, x, y, col, sc, ALIGN_CENTER);
+    else FontRenderer::DrawString("Normal", t, x, y, col, sc);
+}
+static void HWPanel(const char* title, float y, float h, bool overStage = false) {
+    if (overStage) {
+        Renderer::DrawFillRect(0.0f, 0.0f, 640.0f, 480.0f, { 0.0f, 0.0f, 0.0f, 0.45f });
+    } else {
+        Renderer::DrawFillRect(0.0f, 0.0f, 640.0f, 480.0f, { 0.0f, 0.0f, 0.0f, 1.0f });
+        if (Texture* bg = TextureManager::Get("mainmenu")) {
+            Renderer::SetColor({ 0.28f, 0.28f, 0.34f, 1.0f });
+            Renderer::DrawTexture(bg, Rect{ 0.0f, 0.0f, 640.0f, 480.0f }, Rect{ 0.0f, 0.0f, (float)bg->width, (float)bg->height });
+            Renderer::SetColor(Color4f::White());
+        }
     }
-    Renderer::DrawFillRect(120.0f, y, 400.0f, h, { 0.05f, 0.06f, 0.08f, 0.93f });
+    Renderer::DrawFillRect(120.0f, y, 400.0f, h, { 0.05f, 0.06f, 0.08f, overStage ? 0.85f : 0.93f });
     Renderer::DrawRect(120.0f, y, 400.0f, h, { 0.75f, 0.78f, 0.82f, 1.0f });
     Renderer::DrawRect(124.0f, y + 4.0f, 392.0f, h - 8.0f, { 0.35f, 0.37f, 0.40f, 1.0f });
     Renderer::DrawFillRect(124.0f, y + 4.0f, 392.0f, 50.0f, { 0.22f, 0.12f, 0.02f, 1.0f });
     Renderer::DrawFillRect(124.0f, y + 54.0f, 392.0f, 3.0f, { 1.0f, 0.65f, 0.1f, 1.0f });
-    FontRenderer::DrawString("RubberStampLET42", title, 320.0f, y + 8.0f, { 1.0f, 0.75f, 0.15f, 1.0f }, 1.0f, ALIGN_CENTER);
+    HWText(title, 320.0f, y + 29.0f, 1.8f, { 1.0f, 0.72f, 0.12f, 1.0f }, true);
 }
 // Tombol: label di tengah, atau label di kiri dan nilainya di kanan.
 static void HWButton(float y, float h, const std::string& label, const std::string& value, bool lit) {
     Renderer::DrawFillRect(170.0f, y, 300.0f, h, { 0.05f, 0.14f, lit ? 0.55f : 0.32f, 1.0f });
     Renderer::DrawFillRect(172.0f, y + 2.0f, 296.0f, h * 0.4f, { 0.3f, 0.55f, 1.0f, 0.22f });
     Renderer::DrawRect(170.0f, y, 300.0f, h, { 0.4f, lit ? 1.0f : 0.75f, 1.0f, 1.0f });
-    const float ty = y + h * 0.5f - 10.0f;
+    const float cy = y + h * 0.5f;
+    const Color4f gold = { 1.0f, 0.88f, 0.45f, 1.0f };
     if (value.empty()) {
-        FontRenderer::DrawString("RubberStampLET20", label, 320.0f, ty, Color4f::White(), 1.0f, ALIGN_CENTER);
+        HWText(label, 320.0f, cy, 1.15f, gold, true);
     } else {
-        FontRenderer::DrawString("RubberStampLET20", label, 184.0f, ty, Color4f::White());
-        FontRenderer::DrawString("RubberStampLET20", value, 412.0f, ty, { 0.4f, 1.0f, 0.4f, 1.0f }, 1.0f, ALIGN_CENTER);
+        HWText(label, 190.0f, cy, 1.15f, gold, false);
+        HWText(value, 406.0f, cy, 1.15f, { 0.4f, 1.0f, 0.4f, 1.0f }, true);
     }
 }
 #define HW_SAVE_AT(lv)""")
@@ -1217,7 +1228,9 @@ a = s.index("#ifdef __ANDROID__\n", a)
 z = s.index("    return;\n#endif\n", a)
 s = s[:a] + r"""#ifdef __ANDROID__
     {
-        HWPanel("JEDA", 46.0f, 388.0f);
+        if (mBoard) mBoard->Draw();           // latar = stage yang sedang dimainkan
+        Renderer::SetColor(Color4f::White());
+        HWPanel("JEDA", 46.0f, 388.0f, true);
         const bool survival = mBoard && mBoard->Survival();
         const bool saved = gHWSavedAt != 0 && SDL_GetTicks() - gHWSavedAt < 1500;
         HWButton(112.0f, 46.0f, "LANJUT", "", true);
@@ -1459,8 +1472,12 @@ public class HWActivity extends SDLActivity {
                 iv.setImageResource(rid);
                 iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 iv.setBackgroundColor(0xFF000000);
-                loadingView = iv;
-                addContentView(iv, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                // Gambar di lapisan bawah, loading bar di depannya.
+                android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+                box.addView(iv, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                box.addView(makeBar(), new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                loadingView = box;
+                addContentView(box, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 // Pengaman: tutup layar loading setelah 60 detik walau sinyal dari game tidak datang.
                 new Handler(Looper.getMainLooper()).postDelayed(new Runnable() { public void run() { hideLoading(); } }, 60000);
             }
@@ -1471,17 +1488,57 @@ public class HWActivity extends SDLActivity {
                 Uri.parse("package:" + getPackageName())));
         }
     }
-    private ImageView loadingView;
+    private android.view.View loadingView;
     // Dipanggil dari kode native begitu game siap menampilkan frame pertama.
     public void hideLoading() {
         runOnUiThread(new Runnable() { public void run() {
-            final ImageView v = loadingView;
+            final android.view.View v = loadingView;
             if (v == null) return;
             loadingView = null;
-            v.animate().alpha(0f).setDuration(350).withEndAction(new Runnable() { public void run() {
+            long now = android.os.SystemClock.uptimeMillis();
+            barDoneAt = Math.max(now, barStart + 1500);   // tampil minimal 1,5 detik
+            v.animate().alpha(0f).setStartDelay(barDoneAt - now + 350).setDuration(350).withEndAction(new Runnable() { public void run() {
                 try { ((ViewGroup) v.getParent()).removeView(v); } catch (Throwable e) { }
             } }).start();
         } });
+    }
+    private long barStart = 0, barDoneAt = 0;
+    // Loading bar: naik pelan sampai 92%, lalu penuh begitu game siap.
+    private android.view.View makeBar() {
+        barStart = android.os.SystemClock.uptimeMillis();
+        return new android.view.View(this) {
+            private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            private final android.graphics.RectF r = new android.graphics.RectF();
+            @Override protected void onDraw(android.graphics.Canvas c) {
+                long now = android.os.SystemClock.uptimeMillis();
+                long until = (barDoneAt > 0 && now > barDoneAt) ? barDoneAt : now;
+                float pc = 92f * (1f - (float) Math.exp(-(until - barStart) / 1500.0));
+                if (barDoneAt > 0 && now > barDoneAt) pc += (100f - pc) * Math.min(1f, (now - barDoneAt) / 300f);
+                float w = getWidth(), h = getHeight();
+                float left = w * 0.22f, right = w * 0.78f, top = h * 0.928f, bottom = h * 0.972f, rad = (bottom - top) / 2f;
+                paint.setStyle(android.graphics.Paint.Style.FILL);
+                paint.setColor(0xCC000000);
+                r.set(left, top, right, bottom);
+                c.drawRoundRect(r, rad, rad, paint);
+                paint.setColor(0xFFFF9D0A);
+                r.set(left + 4, top + 4, left + 4 + (right - left - 8) * pc / 100f, bottom - 4);
+                c.drawRoundRect(r, rad, rad, paint);
+                paint.setStyle(android.graphics.Paint.Style.STROKE);
+                paint.setStrokeWidth(3f);
+                paint.setColor(0xFFFFD84A);
+                r.set(left, top, right, bottom);
+                c.drawRoundRect(r, rad, rad, paint);
+                paint.setStyle(android.graphics.Paint.Style.FILL);
+                paint.setColor(0xFFFFFFFF);
+                paint.setFakeBoldText(true);
+                paint.setTextAlign(android.graphics.Paint.Align.CENTER);
+                paint.setTextSize((bottom - top) * 0.62f);
+                paint.setShadowLayer(4f, 0f, 2f, 0xFF000000);
+                c.drawText("MEMUAT " + Math.round(pc) + "%", w / 2f, (top + bottom) / 2f - (paint.ascent() + paint.descent()) / 2f, paint);
+                paint.clearShadowLayer();
+                if (isAttachedToWindow()) postInvalidateOnAnimation();
+            }
+        };
     }
     @Override protected void onResume() {
         super.onResume();
@@ -1498,14 +1555,14 @@ public class HWActivity extends SDLActivity {
 }
 """)
 # Java: menutup aplikasi (dipanggil dari tombol YA, KELUAR)
-sub(A/"app/src/main/java/org/libsdl/app/HWActivity.java", "    private ImageView loadingView;\n",
+sub(A/"app/src/main/java/org/libsdl/app/HWActivity.java", "    private android.view.View loadingView;\n",
 """    public void quitApp() {
         runOnUiThread(new Runnable() { public void run() {
             finishAndRemoveTask();
             Runtime.getRuntime().exit(0);
         } });
     }
-    private ImageView loadingView;
+    private android.view.View loadingView;
 """)
 m = A/"app/src/main/AndroidManifest.xml"
 sub(m, 'android:name="SDLActivity"', 'android:name="HWActivity"')
