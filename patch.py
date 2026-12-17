@@ -142,7 +142,7 @@ sub("src/main.cpp", "    if (!ParseArgs(argc, argv, opts, windowScale)) {\n     
 """)
 
 # ===== Musik level: file .mo3 tidak bisa diputar, pakai versi .ogg di folder yang sama =====
-sub("src/platform/AudioSystem.cpp", 'if (ext == ".mo3") {', 'if (ext == ".mo3" && !Vfs::Exists(path.substr(0, path.size() - 4) + ".ogg")) {')
+sub("src/platform/AudioSystem.cpp", 'if (ext == ".mo3") {', 'if (ext == ".mo3" && !Vfs::Exists(path.substr(0, path.size() - 4) + ".ogg") && !(getenv("HW_DIR") && Vfs::Exists(std::string(getenv("HW_DIR")) + "/" + path.substr(0, path.size() - 4) + ".ogg"))) {')
 sub("src/platform/AudioSystem.cpp", '    std::string resolved = Vfs::Resolve(path);\n    if (!Vfs::Exists(resolved)) {\n        std::cerr << "[AudioSystem] Music not found',
 '''    std::string playPath = path;
     if (playPath.size() >= 4) {
@@ -410,7 +410,7 @@ sub("src/core/GameEngine.cpp", "void GameEngine::RenderPaused() {\n", r"""void G
 #ifdef __ANDROID__
     Renderer::DrawFillRect(0.0f, 0.0f, (float)SCREEN_WIDTH, (float)SCREEN_HEIGHT, { 0.0f, 0.0f, 0.0f, 1.0f });
     FontRenderer::DrawString("RubberStampLET42", "JEDA", SCREEN_WIDTH * 0.5f, 36.0f, { 1.0f, 1.0f, 1.0f, 1.0f }, 1.0f, ALIGN_CENTER);
-    const std::string labels[4] = { "LANJUT", MusicLabel(), gManualAim ? "KONTROL: MANUAL" : "KONTROL: OTOMATIS", "KE MENU UTAMA" };
+    const std::string labels[4] = { "LANJUT", MusicLabel(), gManualAim ? "KONTROL: MANUAL" : "KONTROL: OTOMATIS", "SIMPAN & KE MENU" };
     const float ys[4] = { 110.0f, 176.0f, 242.0f, 308.0f };
     for (int i = 0; i < 4; ++i) {
         Renderer::DrawFillRect(140.0f, ys[i], 360.0f, 52.0f, { 0.15f, 0.12f, 0.02f, 0.85f });
@@ -914,28 +914,146 @@ sub("src/platform/AudioSystem.cpp", "    Mix_Chunk* chunk = exists ? Mix_LoadWAV
 """)
 
 
-# ===== v16: SFX tidak terdengar -> cari file suara lewat jalur ABSOLUT /sdcard/HeavyWeapon/Sounds (seperti musik di v8) =====
-# Di Android, jalur relatif ("Sounds/xxx.ogg") dibaca SDL dari aset APK, bukan dari penyimpanan, jadi semua SFX dianggap hilang.
-sub("src/platform/AudioSystem.cpp", '    if (!exists) std::cerr << "[sfx] tidak ditemukan: " << path << std::endl;\n', r"""    if (!exists) {
-        if (const char* hw = getenv("HW_DIR")) {
-            std::string base = name;
-            if (base.rfind("Sounds/", 0) == 0) base = base.substr(7);
-            std::string stem = base;
-            if (stem.find('.') == std::string::npos) stem += ".ogg";
-            std::string cands[4] = {
-                std::string(hw) + "/Sounds/" + stem,
-                std::string(hw) + "/sounds/" + stem,
-                std::string(hw) + "/Sounds/" + (char)((stem[0] >= 'a' && stem[0] <= 'z') ? stem[0] - 32 : stem[0]) + stem.substr(1),
-                std::string(hw) + "/" + path
-            };
-            for (const std::string& c : cands) {
-                SDL_RWops* rw = SDL_RWFromFile(c.c_str(), "rb");
-                if (rw) { SDL_RWclose(rw); resolved = c; exists = true; break; }
+# ===== v16: SFX lebih keras, musik battle benar, auto-save + lanjut kampanye, tombol KEMBALI di Armory =====
+# 1) SFX lebih keras: penguatan sampel saat suara dimuat (volume chunk SDL_mixer maksimum hanya 128, tidak bisa lebih).
+#    Ubah hwGain (3.0f) kalau masih kurang/terlalu keras.
+sub("src/platform/AudioSystem.cpp", '    if (exists && !chunk) std::cerr << "[sfx] gagal decode: " << resolved << " " << Mix_GetError() << std::endl;\n',
+r"""    if (exists && !chunk) std::cerr << "[sfx] gagal decode: " << resolved << " " << Mix_GetError() << std::endl;
+    if (chunk && chunk->abuf && chunk->alen > 1) {
+        int hwF = 0, hwC = 0; Uint16 hwFmt = 0;
+        Mix_QuerySpec(&hwF, &hwFmt, &hwC);
+        const float hwGain = 3.0f;
+        if (hwFmt == AUDIO_S16SYS) {
+            Sint16* p = (Sint16*)chunk->abuf;
+            const size_t n = chunk->alen / 2;
+            for (size_t i = 0; i < n; ++i) {
+                float v = p[i] * hwGain;
+                if (v > 32767.0f) v = 32767.0f;
+                if (v < -32768.0f) v = -32768.0f;
+                p[i] = (Sint16)v;
+            }
+        } else if (hwFmt == AUDIO_F32SYS) {
+            float* p = (float*)chunk->abuf;
+            const size_t n = chunk->alen / 4;
+            for (size_t i = 0; i < n; ++i) {
+                float v = p[i] * hwGain;
+                p[i] = v > 1.0f ? 1.0f : (v < -1.0f ? -1.0f : v);
             }
         }
     }
-    if (!exists) std::cerr << "[sfx] tidak ditemukan: " << path << std::endl;
 """)
+
+# 2) Musik battle: AtomicTank.mo3 tidak bisa diputar di Android, jadi sebelumnya jatuh ke LoveTheme (musik menu).
+#    Sekarang dipakai Music/AtomicTank.ogg (bagian InGame) dan Music/BossTheme.ogg (bagian boss), hasil konversi.
+sub("src/platform/AudioSystem.cpp", "                if (Vfs::Exists(lt)) resolved = lt;\n",
+    '                if (Vfs::Exists(lt) && playPath.find("BossTheme") == std::string::npos) resolved = lt;\n')
+sub("src/game/Board.cpp", "    mBossWarn = 450;\n", '    mBossWarn = 450;\n    AudioSystem::PlayMusic("Music/BossTheme.ogg");   // musik duel boss\n')
+sub("src/game/Board.cpp", "    mBossWarn = 0;\n    mGasX = 480.0;", "    mBossWarn = 0;\n    AudioSystem::StopMusic();   // boss tumbang: musik berhenti, suara menang terdengar jelas\n    mGasX = 480.0;")
+
+# 3) Simpan / lanjut kampanye (progress.sav di folder data)
+sub(G, '#include "game/Gfx.h"', r"""#include "game/Gfx.h"
+#include <cstdio>
+namespace HeavyWeapon {
+#ifdef __ANDROID__
+// Kemajuan kampanye: misi berikutnya, poin upgrade, dan level senjata. Disimpan di ./progress.sav (folder HeavyWeapon).
+static int HWUpIdx(int* idx) {
+    int n = 0;
+    idx[n++] = UP_SPREAD;
+    for (int i = UP_ORBS; i <= UP_STATIC && n < 16; ++i) idx[n++] = i;
+    return n;
+}
+static void HWSaveProgress(int level, int points, const int* up) {
+    int idx[16];
+    const int n = HWUpIdx(idx);
+    FILE* f = fopen("./progress.sav", "w");
+    if (!f) return;
+    fprintf(f, "level=%d\npoints=%d\n", level, points);
+    for (int k = 0; k < n; ++k) fprintf(f, "up%d=%d\n", k, up[idx[k]]);
+    fclose(f);
+}
+static bool HWLoadProgress(int& level, int& points, int* up) {
+    FILE* f = fopen("./progress.sav", "r");
+    if (!f) return false;
+    int idx[16];
+    const int n = HWUpIdx(idx);
+    int lv = -1, pt = 0, vals[16] = { 0 };
+    char line[128];
+    while (fgets(line, sizeof line, f)) {
+        int a = 0, b = 0;
+        if (sscanf(line, "level=%d", &a) == 1) lv = a;
+        else if (sscanf(line, "points=%d", &a) == 1) pt = a;
+        else if (sscanf(line, "up%d=%d", &a, &b) == 2 && a >= 0 && a < n) vals[a] = b;
+    }
+    fclose(f);
+    if (lv < 0) return false;
+    for (int k = 0; k < n; ++k) up[idx[k]] = vals[k] < 0 ? 0 : (vals[k] > 3 ? 3 : vals[k]);
+    level = lv; points = pt;
+    return true;
+}
+static void HWClearProgress() { remove("./progress.sav"); }
+// lv >= jumlah misi = kampanye tamat: hapus simpanan.
+#define HW_SAVE_AT(lv) do { const int hwL = (lv); if (hwL >= NUM_CAMPAIGN_MISSIONS) HWClearProgress(); else HWSaveProgress(hwL, mUpgradePoints, mApp.up); } while (0)
+#endif
+}""")
+
+# Dari Title menekan MISSION -> lanjutkan dari simpanan (misi berikutnya + upgrade)
+sub("src/core/GameEngine.cpp", "    if (mState != STATE_PLAYING) {\n        static float sndAcc = 0.0f;", r"""#ifdef __ANDROID__
+    {
+        static int hwPrevState = -1;
+        const int hwCur = (int)mState;
+        if (hwPrevState == (int)STATE_TITLE && hwCur == (int)STATE_MISSION_SELECT) {
+            int lv = 0, pts = 0;
+            if (HWLoadProgress(lv, pts, mApp.up) && lv < NUM_CAMPAIGN_MISSIONS) {
+                mCurrentLevelIndex = lv;
+                mUpgradePoints = pts;
+            }
+        }
+        hwPrevState = hwCur;
+    }
+#endif
+    if (mState != STATE_PLAYING) {
+        static float sndAcc = 0.0f;""")
+
+# Menu jeda -> SIMPAN & KE MENU (kampanye saja, bukan Survival)
+sub(G, '            mState = STATE_TITLE;\n            AudioSystem::PlayMusic("Music/LoveTheme.ogg");\n            return;\n',
+r"""            if (!(mBoard && mBoard->Survival())) HW_SAVE_AT(mCurrentLevelIndex);
+            mState = STATE_TITLE;
+            AudioSystem::PlayMusic("Music/LoveTheme.ogg");
+            return;
+""")
+
+# Armory: simpan otomatis saat masuk dan setiap upgrade; tombol KEMBALI; ADVANCE menyimpan misi berikutnya
+sub(G, "    if (input.touchPressed) {\n        const float tx = input.touchX, ty = input.touchY;\n", r"""    {
+        static uint32_t hwArmLast = 0;
+        const uint32_t hwNow = SDL_GetTicks();
+        if (hwNow - hwArmLast > 400) HW_SAVE_AT(mCurrentLevelIndex + 1);   // baru masuk Armory
+        hwArmLast = hwNow;
+    }
+    if (input.touchPressed) {
+        const float tx = input.touchX, ty = input.touchY;
+        if (InRect(tx, ty, 10.0f, 418.0f, 150.0f, 54.0f)) {                   // tombol KEMBALI
+            AudioSystem::PlaySoundId(SND_BUTTONDOWN);
+            HW_SAVE_AT(mCurrentLevelIndex + 1);
+            mState = STATE_TITLE;
+            AudioSystem::PlayMusic("Music/LoveTheme.ogg");
+            return;
+        }
+""")
+sub(G, "            mCurrentLevelIndex++;\n            mState = (mCurrentLevelIndex >= NUM_CAMPAIGN_MISSIONS) ? STATE_TITLE : STATE_MISSION_SELECT;\n",
+       "            mCurrentLevelIndex++;\n            HW_SAVE_AT(mCurrentLevelIndex);\n            mState = (mCurrentLevelIndex >= NUM_CAMPAIGN_MISSIONS) ? STATE_TITLE : STATE_MISSION_SELECT;\n")
+sub(G, "                    ++lv; --mUpgradePoints;\n", "                    ++lv; --mUpgradePoints;\n                    HW_SAVE_AT(mCurrentLevelIndex + 1);\n")
+sub(G, "if (lv > 0) { --lv; ++mUpgradePoints; AudioSystem::PlaySoundId(SND_BUTTONUP); }", "if (lv > 0) { --lv; ++mUpgradePoints; AudioSystem::PlaySoundId(SND_BUTTONUP); HW_SAVE_AT(mCurrentLevelIndex + 1); }")
+sub(G, "    // Central screen: selected weapon and remaining points.\n", r"""#ifdef __ANDROID__
+    {
+        Renderer::DrawFillRect(10.0f, 418.0f, 150.0f, 54.0f, { 0.15f, 0.12f, 0.02f, 0.85f });
+        Renderer::DrawRect(10.0f, 418.0f, 150.0f, 54.0f, { 1.0f, 0.8f, 0.2f, 0.95f });
+        FontRenderer::DrawString("Normal", "KEMBALI", 85.0f, 426.0f, { 1.0f, 1.0f, 1.0f, 1.0f }, 1.0f, ALIGN_CENTER);
+        FontRenderer::DrawString("Normal", "OTOMATIS TERSIMPAN", 85.0f, 450.0f, { 0.6f, 1.0f, 0.6f, 1.0f }, 0.5f, ALIGN_CENTER);
+    }
+#endif
+    // Central screen: selected weapon and remaining points.
+""")
+
 
 # Susun proyek Android
 for name in ("SDL", "SDL_image", "SDL_mixer"):
