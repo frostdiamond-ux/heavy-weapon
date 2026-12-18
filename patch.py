@@ -584,6 +584,86 @@ static float HWWrap(const char* font, const std::string& text, float x, float y,
     }
     return y;
 }
+// Outline wilayah misi: tepi bentuk wilayah (dari alpha missionN.png) digambar sebagai garis tipis
+// dengan cahaya yang berputar halus mengelilingi wilayah. Dihitung di CPU, diunggah tiap frame.
+struct HWRing {
+    int terr = -1, w = 0, h = 0;
+    bool ok = false;
+    std::vector<int> idx;        // offset piksel tepi
+    std::vector<float> ang;      // sudut piksel terhadap pusat wilayah
+    std::vector<float> fac;      // kekuatan tepi 0..1 (halus di pinggir garis)
+    std::vector<uint8_t> buf;
+    Texture tex;
+};
+static HWRing gHWRing;
+static void HWBuildRing(int terr) {
+    HWRing& R = gHWRing;
+    R.terr = terr; R.ok = false;
+    R.idx.clear(); R.ang.clear(); R.fac.clear();
+    SDL_Surface* raw = IMG_Load(Vfs::Resolve("Images/mission" + std::to_string(terr + 1) + ".png").c_str());
+    if (!raw) return;
+    SDL_Surface* sf = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_RGBA32, 0);
+    SDL_FreeSurface(raw);
+    if (!sf) return;
+    const int w = sf->w, h = sf->h;
+    std::vector<uint8_t> a((size_t)w * h);
+    for (int y = 0; y < h; ++y) {
+        const uint8_t* row = (const uint8_t*)sf->pixels + (size_t)y * sf->pitch;
+        for (int x = 0; x < w; ++x) a[(size_t)y * w + x] = row[x * 4 + 3];
+    }
+    SDL_FreeSurface(sf);
+    std::vector<int> px, py;
+    const int RAD = 3;
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            if (a[(size_t)y * w + x] < 128) continue;
+            float dmin = 99.0f;
+            for (int dy = -RAD; dy <= RAD; ++dy) {
+                for (int dx = -RAD; dx <= RAD; ++dx) {
+                    const int nx = x + dx, ny = y + dy;
+                    const bool outside = nx < 0 || ny < 0 || nx >= w || ny >= h || a[(size_t)ny * w + nx] < 128;
+                    if (outside) dmin = std::min(dmin, std::sqrt((float)(dx * dx + dy * dy)));
+                }
+            }
+            if (dmin > 2.8f) continue;
+            R.idx.push_back(y * w + x);
+            R.fac.push_back(std::max(0.0f, std::min(1.0f, (2.8f - dmin) / 1.8f)));
+            px.push_back(x); py.push_back(y);
+        }
+    }
+    if (px.empty()) return;
+    double sx = 0.0, sy = 0.0;
+    for (size_t k = 0; k < px.size(); ++k) { sx += px[k]; sy += py[k]; }
+    sx /= (double)px.size(); sy /= (double)px.size();
+    for (size_t k = 0; k < px.size(); ++k) R.ang.push_back((float)std::atan2((double)py[k] - sy, (double)px[k] - sx));
+    if (R.tex.id) { glDeleteTextures(1, &R.tex.id); R.tex.id = 0; }
+    glGenTextures(1, &R.tex.id);
+    glBindTexture(GL_TEXTURE_2D, R.tex.id);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    R.buf.assign((size_t)w * h * 4, 0);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, R.buf.data());
+    R.w = w; R.h = h;
+    R.tex.width = w; R.tex.height = h; R.tex.cols = 1; R.tex.rows = 1; R.tex.hasAlpha = true;
+    R.ok = true;
+}
+static void HWUpdateRing(float t) {
+    HWRing& R = gHWRing;
+    const float phase = t * 2.2f;
+    for (size_t k = 0; k < R.idx.size(); ++k) {
+        const float wv = 0.5f + 0.5f * std::cos(R.ang[k] - phase);   // cahaya berjalan
+        const float w2 = wv * wv, w4 = w2 * w2;
+        uint8_t* p = &R.buf[(size_t)R.idx[k] * 4];
+        p[0] = 255;
+        p[1] = (uint8_t)(150.0f + 105.0f * w2);
+        p[2] = (uint8_t)(30.0f + 190.0f * w4);
+        p[3] = (uint8_t)(255.0f * R.fac[k] * (0.55f + 0.45f * w2));
+    }
+    glBindTexture(GL_TEXTURE_2D, R.tex.id);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, R.w, R.h, GL_RGBA, GL_UNSIGNED_BYTE, R.buf.data());
+}
 #endif
 void GameEngine::UpdateMissionSelect(float dt) {
     (void)dt;
@@ -633,8 +713,8 @@ sub(G, "void GameEngine::RenderMissionSelect() {\n", r"""void GameEngine::Render
     const float k = HWSmooth((t - 0.5f) / 1.5f);
     const float z = 1.0f + 1.5f * k;
     const bool panelTop = kTerr[terr][3] > 250;
-    const float panelX = 20.0f, panelW = 600.0f, panelH = 172.0f;
-    const float panelY = panelTop ? 10.0f : 298.0f;
+    const float panelX = 20.0f, panelW = 600.0f, panelH = 210.0f;
+    const float panelY = panelTop ? 10.0f : 260.0f;
     const float focusY = panelTop ? 345.0f : 150.0f;                // posisi wilayah di layar setelah zoom
     const float cx = (float)kTerr[terr][2], cy = (float)kTerr[terr][3];
     const float ox = std::max(0.0f, std::min(cx - 320.0f / z, 640.0f - 640.0f / z));
@@ -651,16 +731,20 @@ sub(G, "void GameEngine::RenderMissionSelect() {\n", r"""void GameEngine::Render
         if (!isCur && !done) continue;
         Texture* tt = TextureManager::Get("mission" + std::to_string(j + 1));
         if (!tt) continue;
-        Renderer::SetColor(isCur ? Color4f{ 1.0f, 0.15f, 0.1f, 0.25f + 0.40f * pulse } : Color4f{ 0.1f, 0.9f, 0.2f, 0.22f });
+        Renderer::SetColor(isCur ? Color4f{ 1.0f, 0.15f, 0.1f, 0.12f + 0.10f * pulse } : Color4f{ 0.1f, 0.9f, 0.2f, 0.22f });
         Renderer::DrawTexture(tt, Rect{ ((float)kTerr[j][0] - ox) * z, ((float)kTerr[j][1] - oy) * z, (float)tt->width * z, (float)tt->height * z },
                               Rect{ 0.0f, 0.0f, (float)tt->width, (float)tt->height });
     }
     Renderer::SetColor(Color4f::White());
     {
         const float sx = (cx - ox) * z, sy = (cy - oy) * z;
-        if (Texture* rect = TextureManager::Get("maprect")) {
-            int frame = (int)(t * 8.0f) % 4;                            // 4 frame, 8 fps
-            Renderer::DrawCel(rect, frame, 0, sx, sy, true, z, z);
+        if (gHWRing.terr != terr) HWBuildRing(terr);
+        if (gHWRing.ok) {
+            HWUpdateRing(t);
+            Renderer::SetColor(Color4f::White());
+            Renderer::DrawTexture(&gHWRing.tex, Rect{ ((float)kTerr[terr][0] - ox) * z, ((float)kTerr[terr][1] - oy) * z,
+                                                     (float)gHWRing.w * z, (float)gHWRing.h * z },
+                                  Rect{ 0.0f, 0.0f, (float)gHWRing.w, (float)gHWRing.h });
         }
         if (Texture* dot = TextureManager::Get("mappointer")) {
             Renderer::SetColor({ 1.0f, 1.0f, 1.0f, 0.4f + 0.6f * pulse });
@@ -701,23 +785,45 @@ sub(G, "void GameEngine::RenderMissionSelect() {\n", r"""void GameEngine::Render
                 if (!dup) foes.push_back(&it->second);
             }
         }
-        const float nh = FontRenderer::GetStringHeight("Normal", 0.7f) + 4.0f;
-        const int per = std::max(1, std::min(6, (int)((panelH - 52.0f - 28.0f) / nh)));
+        const float rowH = 32.0f;
+        const int per = std::max(1, std::min(4, (int)((panelH - 52.0f - 26.0f) / rowH)));
         const int pages = std::max(1, ((int)foes.size() + per - 1) / per);
         const int page = ((int)((t - 1.9f) / 3.0f)) % pages;
         std::string head = "DAFTAR MUSUH";
         if (pages > 1) head += "  " + std::to_string(page + 1) + "/" + std::to_string(pages);
         FontRenderer::DrawString("Normal", head, panelX + 322.0f, panelY + 34.0f, { 0.3f, 1.0f, 0.3f, a }, 0.8f);
         float ey = panelY + 54.0f;
+        const float boxX = panelX + 322.0f, boxW = 66.0f, boxH = rowH - 4.0f;
+        const float textX = boxX + boxW + 8.0f, textW = panelX + panelW - 8.0f - textX;
+        auto fitScale = [&](const std::string& tx, float sc) {
+            const float wd = FontRenderer::GetStringWidth("Normal", tx, sc);
+            return wd > textW ? std::max(0.35f, sc * textW / wd) : sc;
+        };
         for (int n = page * per; n < (page + 1) * per && n < (int)foes.size(); ++n) {
             const CraftDef& c = *foes[n];
-            const float nameW = FontRenderer::GetStringWidth("Normal", c.desc, 0.7f);
-            FontRenderer::DrawString("Normal", c.desc, panelX + 322.0f, ey, { 1.0f, 1.0f, 1.0f, a }, 0.7f);
-            if (!c.arms.empty() && c.arms != "None" && nameW + FontRenderer::GetStringWidth("Normal", c.arms, 0.5f) < 262.0f)
-                FontRenderer::DrawString("Normal", c.arms, panelX + 322.0f + nameW + 8.0f, ey + 2.0f, { 1.0f, 0.7f, 0.3f, a }, 0.5f);
-            ey += nh;
+            Renderer::DrawFillRect(boxX, ey, boxW, boxH, { 0.10f, 0.13f, 0.18f, 0.9f * a });
+            Renderer::DrawRect(boxX, ey, boxW, boxH, { 0.45f, 0.52f, 0.60f, 0.9f * a });
+            std::string key = c.name;
+            for (char& ch : key) ch = (char)std::tolower((unsigned char)ch);
+            if (Texture* ft = TextureManager::Get(key)) {
+                const float cw = (float)ft->GetCelWidth(), chh = (float)ft->GetCelHeight();
+                if (cw > 0.0f && chh > 0.0f) {
+                    const float sc = std::min(1.0f, std::min((boxW - 6.0f) / cw, (boxH - 4.0f) / chh));
+                    Renderer::SetColor({ 1.0f, 1.0f, 1.0f, a });
+                    Renderer::DrawCel(ft, 0, 0, boxX + boxW * 0.5f, ey + boxH * 0.5f, true, sc, sc);
+                    Renderer::SetColor(Color4f::White());
+                }
+            }
+            const float ns = fitScale(c.desc, 0.7f);
+            FontRenderer::DrawString("Normal", c.desc, textX, ey + 1.0f, { 1.0f, 1.0f, 1.0f, a }, ns);
+            if (!c.arms.empty() && c.arms != "None") {
+                const float as = fitScale(c.arms, 0.5f);
+                FontRenderer::DrawString("Normal", c.arms, textX, ey + 1.0f + FontRenderer::GetStringHeight("Normal", ns) + 2.0f,
+                                         { 1.0f, 0.7f, 0.3f, a }, as);
+            }
+            ey += rowH;
         }
-        FontRenderer::DrawString("Normal", "KETUK LAYAR UNTUK MULAI", SCREEN_WIDTH * 0.5f, panelY + panelH - 24.0f,
+        FontRenderer::DrawString("Normal", "KETUK LAYAR UNTUK MULAI", SCREEN_WIDTH * 0.5f, panelY + panelH - 22.0f,
                                  { 0.6f, 1.0f, 0.6f, a * (0.6f + 0.4f * pulse) }, 1.0f, ALIGN_CENTER);
     } else if (a <= 0.01f) {
         FontRenderer::DrawString("RubberStampLET20", mCurrentLevelIndex < (int)mLevels.size() ? mLevels[mCurrentLevelIndex].name : std::string(),
@@ -755,6 +861,15 @@ sub(G, "        board.SetTarget(tx, ty);\n        board.SetDriveOverride(true, a
             if (held) {
                 tx = (int)std::max(0.0f, std::min(639.0f, input.touchX));
                 ty = (int)std::min(input.touchY, (float)(ty0 - 4.0));
+                if (input.touchY >= (float)(ty0 - 30.0)) {
+                    // Jari di level tanah (musuh darat): tembak lurus mendatar ke sisi jari.
+                    // Tanpa ini, saat tank sudah tepat di bawah jari, sudut bidik melonjak ke atas.
+                    static int hwSide = 1;
+                    const float dxs = input.touchX - (float)(320.0 + tx0);
+                    if (dxs > 6.0f) hwSide = 1; else if (dxs < -6.0f) hwSide = -1;
+                    ty = (int)ty0;
+                    tx = (int)(320.0 + tx0) + hwSide * 300;
+                }
             } else {
                 tx = (int)tx0 + 320;
                 ty = (int)ty0 - 200;
@@ -907,7 +1022,6 @@ sub("src/game/Board.cpp", "        if (c.get() == mBoss && mBoss->hittable) mBos
             mBossBarHidden = false;
         }""")
 sub("src/game/Board.cpp", "    AudioSystem::PlaySoundId(SND_BOSSBLAST, 0);\n    mGasX = 480.0;", """    AudioSystem::PlaySoundId(SND_BOSSBLAST, 0);
-    AudioSystem::PlaySoundId(SND_V_LEVELCOMPLETE, 0);   // suara menang saat boss tumbang
     mBossWarn = 0;
     mGasX = 480.0;""")
 sub("src/game/Board.cpp", "    DrawMessages();\n    DrawHUD();", r"""    if (mBossWarn > 0) {
@@ -1495,6 +1609,65 @@ sub(G, "        int ty = best ? (int)std::min(best->y, ty0 - 4.0) : (int)ty0 - 2
             ty = (int)std::min(hwNy, ty0 - 4.0);
         }
 """)
+
+# ===== v22: perbaikan bug =====
+# a) Rudal besar yang masih naik di latar (behind) tidak boleh kena perisai. Sebelumnya BaseUpdate memeriksa
+#    tabrakan perisai walau rudal belum aktif: perisai berkurang dan rudalnya ikut hilang.
+sub("src/game/Hazards.cpp", "    if (!b.TankDead() && b.ShieldUp() && b.HitsShield(img, (int)x, (int)y, (int)frame, 0, mirror)) {\n        int h = img ? img->GetCelHeight() : 0;",
+    "    if (!behind && !b.TankDead() && b.ShieldUp() && b.HitsShield(img, (int)x, (int)y, (int)frame, 0, mirror)) {\n        int h = img ? img->GetCelHeight() : 0;")
+
+# b) Suara menang (V_LEVELCOMPLETE) dimainkan sekali saat tank sampai di gas station.
+sub("include/game/Board.h", "    int mHWReadyTick = 0;       // penghitung untuk GET READY di awal stage",
+    "    int mHWReadyTick = 0;       // penghitung untuk GET READY di awal stage\n    bool mHWVictory = false;    // suara menang sudah dimainkan")
+sub("src/game/Board.cpp", "        mScrollSpeed = mGasX * 0.1;\n    }\n",
+"""        mScrollSpeed = mGasX * 0.1;
+    }
+    if (!mHWVictory && !mSurvival && mGasX < 15.0 && !mBoss && !TankDead()) {
+        mHWVictory = true;
+        AudioSystem::PlaySoundId(SND_V_LEVELCOMPLETE, 0);   // tank sampai di gas station
+    }
+""")
+
+# c) Suara narator (game over, get ready, menang, dll) tidak boleh dobel atau tumpang tindih.
+#    Satu narator pada satu waktu; suara yang sama tidak diulang dalam 3 detik.
+sub("src/platform/AudioSystem.cpp", "    int channel = Mix_PlayChannel(-1, chunk, 0);\n    if (channel >= 0) ApplyPan(channel, pan);",
+"""#ifdef __ANDROID__
+    static int hwVoiceCh = -1, hwLastVoice = -1;
+    static Uint32 hwLastVoiceMs = 0;
+    const bool hwVoice = (id >= SND_V_ATOMICTANK && id <= SND_V_WAFFLE);
+    if (hwVoice) {
+        const Uint32 now = SDL_GetTicks();
+        if (id == hwLastVoice && now - hwLastVoiceMs < 3000) return;
+        if (hwVoiceCh >= 0 && Mix_Playing(hwVoiceCh)) Mix_HaltChannel(hwVoiceCh);
+        hwLastVoice = id;
+        hwLastVoiceMs = now;
+    }
+#endif
+    int channel = Mix_PlayChannel(-1, chunk, 0);
+#ifdef __ANDROID__
+    if (hwVoice) hwVoiceCh = channel;
+#endif
+    if (channel >= 0) ApplyPan(channel, pan);""")
+
+# d) Awal stage: hentikan semua suara sisa dari sesi sebelumnya (mis. suara game over yang masih berjalan).
+sub("src/core/GameEngine.cpp", "    mTickAccum = 0.0f;\n    mLevelEndTimer = 0;\n",
+"""    mTickAccum = 0.0f;
+    mLevelEndTimer = 0;
+#ifdef __ANDROID__
+    Mix_HaltChannel(-1);
+#endif
+""")
+# e) Suara game over hanya satu kali (Board sudah memainkannya saat hitung mundur dimulai).
+sub("src/core/GameEngine.cpp", "        AudioSystem::PlaySoundId(SND_V_GAMEOVER);\n        mState = STATE_GAMEOVER;",
+"""#ifndef __ANDROID__
+        AudioSystem::PlaySoundId(SND_V_GAMEOVER);
+#endif
+        mState = STATE_GAMEOVER;""")
+
+sub("src/platform/AudioSystem.cpp", '#include "Vfs.h"', '#include "Vfs.h"\n#ifdef __ANDROID__\n#include <SDL2/SDL.h>\n#endif')
+
+# f) peta misi: SDL_image untuk membaca bentuk wilayah
+sub(G, "#include <SDL2/SDL_mixer.h>", "#include <SDL2/SDL_mixer.h>\n#include <SDL2/SDL_image.h>\n#include <cctype>")
 
 # Susun proyek Android
 for name in ("SDL", "SDL_image", "SDL_mixer"):
